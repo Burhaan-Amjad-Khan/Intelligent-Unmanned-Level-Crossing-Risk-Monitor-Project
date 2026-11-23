@@ -3,6 +3,11 @@ __pycache__/
 .pytest_cache/
 *.py[cod]
 data/*.db
+data/.writable
 assets/images/*.png
 assets/images/*.jpg
 demo/demonstration.mp4
+.streamlit/secrets.toml
+reports/*.pdf
+*.pt
+.ultralytics/
