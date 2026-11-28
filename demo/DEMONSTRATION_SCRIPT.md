@@ -1,12 +1,27 @@
-# 3–5 minute demonstration recording script
+# 3–5 minute demonstration script
 
-Do **not** claim simulations are real detections.
+Record from the locally running app (`streamlit run app.py`) at 1280×720. Never claim simulated
+frames are real footage, and never claim the tool controls railway equipment.
 
-1. **0:00–0:20:** Show title, Project ID, and educational/non-operational safety notice.
-2. **0:20–0:50:** Overview: explain status and provenance labels.
-3. **0:50–1:40:** Live Monitor: select webcam or uploaded footage, Start, show genuine YOLO boxes and zone overlay. If no compatible footage/camera exists, state this honestly on screen.
-4. **1:40–2:45:** Run six sidebar simulations: Empty (SAFE), Vehicle (CAUTION), Pedestrian (CAUTION), Remains (CAUTION), Train approach + occupied (HIGH RISK), Zone clears (SAFE). Keep the SIMULATION label visible.
-5. **2:45–3:30:** Show risk reason, alert test/mute, event history, and analytics.
-6. **3:30–4:00:** Close with limitations: no operational train-control connection, not certified, score not a probability.
+1. **0:00–0:20 — Title.** Show the sidebar project ID and the safety caption
+   ("Educational prototype. No connection to railway signalling, gates or trains.").
+2. **0:20–0:50 — Setup.** Point out the source selector, the danger-zone preset and polygon text
+   (`0.30,0.40; 0.70,0.40; 0.90,0.94; 0.10,0.94`), the live zone preview, and the confidence slider.
+3. **0:50–1:40 — Demo scene.** Choose *Passing traffic*, press Start. Show the annotated frame,
+   boxes with IDs and confidence, the green/amber zone, and the risk card going SAFE → CAUTION as a
+   car enters the zone. Mention that frames, detections and approach input are labelled simulated.
+4. **1:40–2:30 — Hazard escalation.** Choose *Vehicle stalls on the crossing* and let it play. Show
+   the dwell time rising and the score escalating from CAUTION towards HIGH RISK.
+5. **2:30–3:10 — Approach + blockage.** Choose *Train approach + blocked crossing*. Show the
+   "TRAIN APPROACH — SIMULATED FEED" strip, the blinking signal, the HIGH RISK card and its factors.
+   State explicitly that the approach is simulated, not detected.
+6. **3:10–3:50 — History & analytics.** Open the page, filter by HIGH RISK, show the event table,
+   download the CSV, and show the charts. Explain that simulations are stored with the source label
+   "Demo scene (simulated)".
+7. **3:50–4:20 — Real input (if available).** Switch to Webcam or a video file and press Restart.
+   Genuine YOLO detections appear; note that no train feed exists for live input.
+8. **4:20–4:40 — Close.** State the limitations: single camera, general-purpose model, rule-based
+   score (not a probability), no operational integration, no certification.
 
-Record from the locally running application, then export `demo/demonstration.mp4` at 1280×720 H.264, CRF 28–30 to aim below 15 MB. This file is intentionally not fabricated in advance.
+Export as `demo/demonstration.mp4` (H.264, CRF 28–30, under 15 MB). The repository intentionally does
+not ship a fabricated recording.

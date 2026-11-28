@@ -1,27 +1,130 @@
-"""Generate an honest project report; add only screenshots captured from a local real run."""
+"""Render PROJECT_REPORT.md to reports/project_report.pdf."""
+
+from __future__ import annotations
+
+import html
+import re
 from pathlib import Path
+
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
-ROOT=Path(__file__).resolve().parents[1]
-out=ROOT/"reports"/"project_report.pdf"; out.parent.mkdir(exist_ok=True)
-styles=getSampleStyleSheet(); story=[]
-def section(title, body):
-    story.extend([Paragraph(title,styles["Heading1"]),Paragraph(body,styles["BodyText"]),Spacer(1,10)])
-story += [Paragraph("Intelligent Unmanned Level-Crossing Risk Monitor",styles["Title"]),Paragraph("Project ID: ISET_IP - 028",styles["Heading2"]),Spacer(1,30),Paragraph("Educational Prototype Report",styles["Heading2"]),Spacer(1,30),Paragraph("Safety notice: This prototype is not a certified railway safety system and must not control railway infrastructure.",styles["BodyText"]),PageBreak()]
-section("Abstract", "A Python dashboard prototype monitors a webcam or uploaded video with genuine pretrained Ultralytics YOLO inference. It overlays a configurable track danger zone, applies a transparent rule-based risk assessment, records provenance-aware history in SQLite, and exposes repeatable labeled simulations.")
-section("Problem statement and objectives", "Unmanned crossings can have vulnerable road users or vehicles near tracks. The objective is to demonstrate visual situational awareness—not automated operational control—by identifying supported visible object classes and prioritizing attention.")
-section("Existing and proposed system", "The proposed dashboard combines video input, YOLO, centroid-zone geometry, lightweight IOU association, a rule engine, SQLite storage, alert controls and Plotly analytics. It has no integration to barrier, signal or train-control systems.")
-section("Architecture and workflow", "Video frame → YOLO detection → supported-class filter → IOU tracker → polygon centroid test and dwell time → risk calculator → display / optional local alert / SQLite event history → analytics. Train approach is either explicitly MANUAL INPUT or explicitly SIMULATED TRAIN APPROACH.")
-section("Hardware, software and technologies", "Windows 10/11, Python 3.11, a webcam or video file for live operation, Python, Streamlit, OpenCV, Ultralytics, NumPy, SQLite, Plotly, Pygame and Pytest. First YOLO inference may require internet to retrieve yolo11n.pt.")
-section("Methodology", "YOLO detections are genuine model outputs only. The zone polygon uses normalized coordinates and OpenCV point-in-polygon testing of each object centroid. The tracker associates same-label boxes by intersection-over-union. This is a prototype and not robust multi-camera safety tracking.")
-section("Risk algorithm", "SAFE (score 0): clear zone and no approach warning. CAUTION (score 30): approach warning with clear zone; CAUTION (score 50+, increasing for occupancy/dwell): object in zone. HIGH RISK (score 85+): approach active and object in zone. Scores are prioritization values, not accident probabilities.")
-section("Alerts, database and dashboard", "The interface uses green/yellow/red states, mute and audible-test controls. Alert playback failures are reported safely. SQLite records timestamp, input mode, object details, zone state, duration, risk, approach source/status and description. Simulations are stored as SIMULATION, never REAL VIDEO.")
-section("Simulation scenarios", "The dashboard includes empty crossing (SAFE); vehicle, pedestrian, and sustained obstacle occupancy (CAUTION); approach plus occupied zone (HIGH RISK); and zone clears (SAFE). Each is labeled simulation.")
-section("Test cases and actual results", "Automated tests are supplied in tests/. At report-generation time this document does not claim pass results; run pytest -q on the target machine and attach its real output. Hardware and model inference require local runtime validation with a real source and model weight.")
-section("Screenshots", "Capture only authentic local dashboard/screens and insert them in a future evidence revision. No screenshots are fabricated by this generator.")
-section("Advantages, limitations and future scope", "Advantages include transparent logic, local storage and clear input provenance. Limitations include model sensitivity, visibility/weather constraints, lightweight tracking, no sensor fusion and no certified train feed. Future work requires approved data interfaces, rigorous dataset evaluation, redundancy, cybersecurity and independent railway safety certification.")
-section("Conclusion and references", "This project is a demonstration platform for AI-assisted visual awareness, not operational protection. References: Ultralytics documentation (https://docs.ultralytics.com/); OpenCV documentation (https://docs.opencv.org/); Streamlit documentation (https://docs.streamlit.io/).")
-SimpleDocTemplate(str(out),pagesize=A4,rightMargin=2*cm,leftMargin=2*cm,topMargin=2*cm,bottomMargin=2*cm).build(story)
-print(out)
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "PROJECT_REPORT.md"
+TARGET = ROOT / "reports" / "project_report.pdf"
+
+
+def inline(text: str) -> str:
+    text = html.escape(text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"`(.+?)`", r'<font face="Courier">\1</font>', text)
+    return text
+
+
+def build_styles():
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle("ReportBody", parent=styles["BodyText"], fontSize=9.5, leading=14,
+                              spaceAfter=6))
+    styles.add(ParagraphStyle("ReportH1", parent=styles["Heading1"], fontSize=14, leading=18,
+                              spaceBefore=12, spaceAfter=8, textColor=colors.HexColor("#111827")))
+    styles.add(ParagraphStyle("ReportH2", parent=styles["Heading2"], fontSize=11, leading=15,
+                              spaceBefore=10, spaceAfter=6, textColor=colors.HexColor("#1f2937")))
+    styles.add(ParagraphStyle("ReportBullet", parent=styles["BodyText"], fontSize=9.5,
+                              leading=13, leftIndent=14, bulletIndent=4, spaceAfter=3))
+    styles.add(ParagraphStyle("ReportTitle", parent=styles["Title"], fontSize=18, leading=22,
+                              spaceAfter=8))
+    return styles
+
+
+def table_rows(rows: list[str], styles):
+    cleaned = []
+    for row in rows:
+        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        if all(set(cell) <= {"-", ":", " "} for cell in cells):
+            continue
+        cleaned.append([Paragraph(inline(cell), styles["ReportBody"]) for cell in cells])
+    if not cleaned:
+        return None
+    table = Table(cleaned, repeatRows=1, hAlign="LEFT")
+    table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef2f7")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    return table
+
+
+def main() -> Path:
+    if not SOURCE.is_file():
+        raise SystemExit(f"Report source not found: {SOURCE}")
+    styles = build_styles()
+    story: list = []
+    pending_table: list[str] = []
+    paragraph: list[str] = []
+
+    def flush_paragraph():
+        if paragraph:
+            story.append(Paragraph(inline(" ".join(paragraph)), styles["ReportBody"]))
+            paragraph.clear()
+
+    def flush_table():
+        nonlocal pending_table
+        if pending_table:
+            table = table_rows(pending_table, styles)
+            if table is not None:
+                story.extend([table, Spacer(1, 8)])
+            pending_table = []
+
+    for raw in SOURCE.read_text(encoding="utf-8").splitlines():
+        line = raw.rstrip()
+        if line.startswith("|"):
+            flush_paragraph()
+            pending_table.append(line)
+            continue
+        flush_table()
+        if not line.strip():
+            flush_paragraph()
+            continue
+        if line.startswith("# "):
+            flush_paragraph()
+            story.extend([Paragraph(inline(line[2:]), styles["ReportTitle"]), Spacer(1, 6)])
+        elif line.startswith("## "):
+            flush_paragraph()
+            story.append(Paragraph(inline(line[3:]), styles["ReportH1"]))
+        elif line.startswith("### "):
+            flush_paragraph()
+            story.append(Paragraph(inline(line[4:]), styles["ReportH2"]))
+        elif line.startswith(("- ", "1. ", "2. ", "3. ", "4. ", "5. ", "6. ", "7. ", "8. ")):
+            flush_paragraph()
+            story.append(Paragraph(inline(line[2:].strip()), styles["ReportBullet"], bulletText="•"))
+        elif line.startswith("> "):
+            flush_paragraph()
+            story.append(Paragraph(f"<i>{inline(line[2:])}</i>", styles["ReportBody"]))
+        elif line.strip() in {"---", "```"}:
+            flush_paragraph()
+            if line.strip() == "---":
+                story.append(Spacer(1, 8))
+        else:
+            paragraph.append(line.strip())
+    flush_paragraph()
+    flush_table()
+
+    TARGET.parent.mkdir(parents=True, exist_ok=True)
+    SimpleDocTemplate(
+        str(TARGET), pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
+        topMargin=2 * cm, bottomMargin=2 * cm,
+        title="Intelligent Unmanned Level-Crossing Risk Monitor",
+        author="ISET_IP - 028",
+    ).build(story)
+    return TARGET
+
+
+if __name__ == "__main__":
+    print(main())

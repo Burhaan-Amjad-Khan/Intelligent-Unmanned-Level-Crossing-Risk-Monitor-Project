@@ -1,3 +1,7 @@
+"""Optional audible warning: system beep on Windows, browser tone elsewhere."""
+
+from __future__ import annotations
+
 import math
 import struct
 import threading
@@ -9,45 +13,52 @@ from io import BytesIO
 class Alarm:
     def __init__(self):
         self.muted = False
-        self.last = {}
-        self.error = None
+        self.error: str | None = None
+        self._last: dict[str, float] = {}
 
-    def beep(self, key, cooldown=12):
-        if self.muted or time.time() - self.last.get(key, 0) < cooldown:
-            return False
-        self.last[key] = time.time()
+    def trigger(self, key: str, cooldown: float) -> str | None:
+        """Rate-limited alert. Returns 'system', 'web' or None when suppressed."""
+        if self.muted:
+            return None
+        now = time.monotonic()
+        if now - self._last.get(key, -cooldown * 2) < cooldown:
+            return None
+        self._last[key] = now
+        return "system" if self._beep_system() else "web"
+
+    def _beep_system(self) -> bool:
         try:
             import winsound
-
-            threading.Thread(target=lambda: winsound.Beep(1100, 350), daemon=True).start()
-            self.error = None
-            return True
-        except Exception:
-            return self._browser_tone()
-
-    def _browser_tone(self):
+        except ImportError:
+            return False
         try:
-            import streamlit as st
-
-            st.audio(_tone_wav(), format="audio/wav", autoplay=True)
+            for frequency in (880, 1180):
+                threading.Thread(target=winsound.Beep, args=(frequency, 170), daemon=True).start()
+                time.sleep(0.18)
             self.error = None
             return True
         except Exception as exc:
-            self.error = f"Audio unavailable in this environment: {exc}"
+            self.error = f"System sound unavailable: {exc}"
             return False
 
 
-def _tone_wav(frequency=880, duration_ms=280, sample_rate=22050):
-    n = int(sample_rate * duration_ms / 1000)
-    buf = BytesIO()
-    with wave.open(buf, "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(sample_rate)
-        frames = bytearray()
-        for i in range(n):
-            envelope = min(1.0, i / 80, (n - i) / 120)
-            sample = int(12000 * envelope * math.sin(2 * math.pi * frequency * i / sample_rate))
-            frames.extend(struct.pack("<h", sample))
-        wav.writeframes(frames)
-    return buf.getvalue()
+def tone_wav(frequency: float = 880.0, duration: float = 0.55,
+             sample_rate: int = 22050) -> bytes:
+    """Short two-pulse warning tone encoded in memory as WAV bytes."""
+    total = int(sample_rate * duration)
+    half = max(1, total // 2)
+    frames = bytearray()
+    for index in range(total):
+        moment = index / sample_rate
+        pitch = frequency * (1.35 if index >= half else 1.0)
+        phase = index % half
+        envelope = min(1.0, phase / 60, (half - phase) / 120)
+        value = int(11000 * max(0.0, envelope) * math.sin(2 * math.pi * pitch * moment))
+        frames += struct.pack("<h", value)
+    buffer = BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes(bytes(frames))
+    return buffer.getvalue()

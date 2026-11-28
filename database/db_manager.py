@@ -1,81 +1,132 @@
-import sqlite3
-from contextlib import closing
-from datetime import datetime
+"""SQLite event store for risk states and danger-zone transitions."""
 
-from config.settings import DATABASE_PATH
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from config.settings import database_path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    risk_level TEXT NOT NULL,
+    risk_score INTEGER NOT NULL CHECK (risk_score BETWEEN 0 AND 100),
+    source TEXT NOT NULL,
+    objects TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    in_zone INTEGER NOT NULL,
+    dwell_seconds REAL NOT NULL,
+    approach INTEGER NOT NULL,
+    reason TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC);
+"""
+
+VALID_STATES = ("SAFE", "CAUTION", "HIGH RISK")
+VALID_EVENTS = ("RISK", "ZONE_ENTRY", "ZONE_EXIT")
 
 
 class DatabaseManager:
-    def __init__(self, path=DATABASE_PATH):
-        self.path = path
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path is not None else database_path()
 
-    def initialize(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as con:
-            con.execute(
-                """CREATE TABLE IF NOT EXISTS events(
-              id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, input_mode TEXT NOT NULL,
-              object_class TEXT, confidence REAL, location TEXT, zone_status TEXT, duration REAL,
-              risk_level TEXT NOT NULL, risk_score INTEGER NOT NULL, train_source TEXT, train_active INTEGER,
-              alert_description TEXT)"""
-            )
-            con.commit()
-
-    def record(self, assessment, objects, input_mode, train_source, train_active, description):
-        self.initialize()
-        objects = objects or [{}]
+    @contextmanager
+    def _connection(self):
+        connection = sqlite3.connect(self.path, timeout=15)
+        connection.row_factory = sqlite3.Row
         try:
-            with closing(sqlite3.connect(self.path)) as con:
-                for obj in objects:
-                    con.execute(
-                        """INSERT INTO events(timestamp,input_mode,object_class,confidence,location,zone_status,duration,risk_level,risk_score,train_source,train_active,alert_description)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (
-                            assessment.timestamp.isoformat(timespec="seconds"),
-                            input_mode,
-                            obj.get("label"),
-                            obj.get("confidence"),
-                            str(obj.get("bbox", "SIMULATED")),
-                            str(obj.get("in_zone", False)),
-                            obj.get("duration", 0),
-                            assessment.state,
-                            assessment.score,
-                            train_source,
-                            int(bool(train_active)),
-                            description,
-                        ),
-                    )
-                con.commit()
+            yield connection
+            connection.commit()
+        finally:
+            connection.close()
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as connection:
+            connection.executescript(SCHEMA)
+
+    def add_event(self, assessment, *, event_type: str = "RISK", source: str = "LIVE CAMERA",
+                  objects=(), approach: bool = False, detail: str = "",
+                  timestamp=None) -> int:
+        if event_type not in VALID_EVENTS:
+            raise ValueError(f"Unknown event type '{event_type}'.")
+        if assessment.state not in VALID_STATES:
+            raise ValueError(f"Unknown risk level '{assessment.state}'.")
+        self.initialize()
+
+        records = list(objects or ())
+        inside = [record for record in records if record.get("in_zone")]
+        labels = [str(record.get("label", "object")).lower() for record in (inside or records)]
+        dwell = max((float(record.get("dwell") or 0) for record in inside), default=0.0)
+        values = (
+            (timestamp or assessment.timestamp).isoformat(timespec="seconds"),
+            event_type,
+            assessment.state,
+            int(assessment.score),
+            source,
+            ", ".join(labels) if labels else "none",
+            detail,
+            len(inside),
+            round(dwell, 2),
+            int(bool(approach)),
+            assessment.reason,
+        )
+        try:
+            with self._connection() as connection:
+                cursor = connection.execute(
+                    "INSERT INTO events(timestamp,event_type,risk_level,risk_score,source,objects,"
+                    "detail,in_zone,dwell_seconds,approach,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    values,
+                )
+                return int(cursor.lastrowid)
         except sqlite3.Error as exc:
             raise RuntimeError(f"Database write failed: {exc}") from exc
 
-    def record_alert_once(self, assessment, objects, input_mode, train_source, train_active, description, cooldown_seconds=12):
-        """Persist a non-safe alert only once per equivalent state/reason inside its cooldown."""
+    def history(self, limit: int = 300, risk: str | None = None,
+                source: str | None = None) -> list[dict]:
         self.initialize()
-        with closing(sqlite3.connect(self.path)) as con:
-            latest = con.execute(
-                "SELECT timestamp FROM events WHERE risk_level=? AND alert_description=? ORDER BY id DESC LIMIT 1",
-                (assessment.state, description),
-            ).fetchone()
-            if latest:
-                try:
-                    if (assessment.timestamp - datetime.fromisoformat(latest[0])).total_seconds() < cooldown_seconds:
-                        return False
-                except ValueError:
-                    pass
-        self.record(assessment, objects, input_mode, train_source, train_active, description)
-        return True
+        query, filters, arguments = "SELECT * FROM events", [], []
+        if risk and risk != "All":
+            filters.append("risk_level = ?")
+            arguments.append(risk)
+        if source and source != "All":
+            filters.append("source = ?")
+            arguments.append(source)
+        if filters:
+            query += " WHERE " + " AND ".join(filters)
+        query += " ORDER BY timestamp DESC, id DESC LIMIT ?"
+        arguments.append(max(1, int(limit)))
+        try:
+            with self._connection() as connection:
+                return [dict(row) for row in connection.execute(query, arguments).fetchall()]
+        except sqlite3.Error as exc:
+            raise RuntimeError(f"Database read failed: {exc}") from exc
 
-    def history(self, limit=200, risk=None):
+    def summary(self) -> dict:
         self.initialize()
-        with closing(sqlite3.connect(self.path)) as con:
-            query = "SELECT * FROM events"
-            args = []
-            if risk and risk != "All":
-                query += " WHERE risk_level=?"
-                args.append(risk)
-            query += " ORDER BY id DESC LIMIT ?"
-            args.append(limit)
-            cursor = con.execute(query, args)
-            cols = [x[0] for x in cursor.description]
-            return [dict(zip(cols, row)) for row in cursor.fetchall()]
+        with self._connection() as connection:
+            total = connection.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+            by_risk = {
+                row["risk_level"]: row["count"]
+                for row in connection.execute(
+                    "SELECT risk_level, COUNT(*) AS count FROM events GROUP BY risk_level")
+            }
+            entries = connection.execute(
+                "SELECT COUNT(*) FROM events WHERE event_type = 'ZONE_ENTRY'").fetchone()[0]
+            last = connection.execute(
+                "SELECT timestamp FROM events ORDER BY timestamp DESC, id DESC LIMIT 1").fetchone()
+        return {
+            "total": int(total),
+            "by_risk": by_risk,
+            "zone_entries": int(entries),
+            "last": last["timestamp"] if last else None,
+        }
+
+    def clear(self) -> None:
+        self.initialize()
+        with self._connection() as connection:
+            connection.execute("DELETE FROM events")

@@ -1,52 +1,118 @@
-from datetime import datetime
+"""The analysis pipeline: detections, tracking, zone logic, risk and annotation."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
 
 import cv2
+import numpy as np
 
+from detection.object_tracker import IouTracker
 from monitoring.danger_zone import contains, draw_zone
+from risk_engine.risk_calculator import RiskAssessment, RiskCalculator
+
+STATE_COLOURS = {"SAFE": (140, 220, 100), "CAUTION": (80, 200, 245), "HIGH RISK": (90, 90, 250)}
+BOX_COLOUR_INSIDE = (80, 80, 250)
+BOX_COLOUR_OUTSIDE = (130, 215, 140)
+
+
+@dataclass
+class FrameResult:
+    frame: np.ndarray | None
+    objects: list[dict]
+    transitions: list[dict]
+    assessment: RiskAssessment
+    approach: bool = False
 
 
 class VideoProcessor:
-    def __init__(self, detector, tracker):
-        self.detector, self.tracker = detector, tracker
+    def __init__(self, detector=None, tracker: IouTracker | None = None,
+                 calculator: RiskCalculator | None = None):
+        self.detector = detector
+        self.tracker = tracker or IouTracker()
+        self.calculator = calculator or RiskCalculator()
 
-    def process(self, frame, zone, confidence):
-        if frame is None:
-            return frame, []
-        output = frame.copy()
-        draw_zone(output, zone)
-        detections = self.detector.detect(frame, confidence)
-        tracked = self.tracker.update(detections)
-        records = []
-        now = datetime.now()
-        for item in tracked:
-            x1, y1, x2, y2 = item.detection.bbox
-            result = contains(item.detection.bbox, zone, output.shape[1], output.shape[0])
-            if result.inside and not item.in_zone:
-                item.entered_zone_at = now
-            if not result.inside:
-                item.entered_zone_at = None
-            item.in_zone = result.inside
-            elapsed = (now - item.entered_zone_at).total_seconds() if item.entered_zone_at else 0
-            color = (0, 0, 255) if result.inside else (0, 220, 0)
-            cv2.rectangle(output, (x1, y1), (x2, y2), color, 2)
-            cv2.putText(
-                output,
-                f"#{item.track_id} {item.detection.label} {item.detection.confidence:.0%}",
-                (x1, max(20, y1 - 8)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.55,
-                color,
-                2,
-            )
-            records.append(
-                {
-                    "id": item.track_id,
-                    "label": item.detection.label,
-                    "confidence": round(item.detection.confidence, 3),
-                    "bbox": item.detection.bbox,
-                    "in_zone": result.inside,
-                    "duration": round(elapsed, 2),
-                    "source": "REAL_YOLO",
-                }
-            )
-        return output, records
+    def process(self, frame, zone, *, confidence: float = 0.35, detections=None,
+                approach: bool = False, approach_source: str = "NO TRAIN FEED",
+                source_label: str = "LIVE YOLO", now: float | None = None) -> FrameResult:
+        now = float(now if now is not None else time.monotonic())
+        if frame is None or getattr(frame, "size", 0) == 0:
+            return FrameResult(None, [], [], self.calculator.assess([], approach, approach_source),
+                               approach)
+
+        height, width = frame.shape[:2]
+        if detections is None:
+            detections = self.detector.detect(frame, confidence) if self.detector else []
+        detections = [det for det in detections if det.confidence >= confidence]
+
+        objects: list[dict] = []
+        transitions: list[dict] = []
+        for track in self.tracker.update(detections, now):
+            hit = contains(track.bbox, zone, width, height)
+            if hit.inside and not track.in_zone:
+                track.in_zone, track.zone_since = True, now
+                transitions.append({"kind": "ZONE_ENTRY", "track_id": track.track_id,
+                                    "label": track.label, "dwell": 0.0})
+            elif not hit.inside and track.in_zone:
+                transitions.append({"kind": "ZONE_EXIT", "track_id": track.track_id,
+                                    "label": track.label, "dwell": round(track.dwell(now), 1)})
+                track.in_zone, track.zone_since = False, None
+            objects.append({
+                "track_id": track.track_id,
+                "label": track.label,
+                "confidence": round(track.confidence, 3),
+                "bbox": track.bbox,
+                "in_zone": track.in_zone,
+                "dwell": round(track.dwell(now), 1),
+                "source": "SIMULATED" if "SIMULATED" in source_label else "REAL_YOLO",
+            })
+
+        objects.sort(key=lambda item: (not item["in_zone"], item["track_id"]))
+        assessment = self.calculator.assess(objects, approach, approach_source)
+        annotated = self._annotate(frame.copy(), zone, objects, assessment,
+                                   approach, approach_source, source_label)
+        return FrameResult(annotated, objects, transitions, assessment, approach)
+
+    @staticmethod
+    def _annotate(frame, zone, objects, assessment, approach, approach_source, source_label):
+        height, width = frame.shape[:2]
+        draw_zone(frame, zone, occupied=any(obj["in_zone"] for obj in objects))
+
+        for obj in objects:
+            x1, y1, x2, y2 = obj["bbox"]
+            colour = BOX_COLOUR_INSIDE if obj["in_zone"] else BOX_COLOUR_OUTSIDE
+            cv2.rectangle(frame, (x1, y1), (x2, y2), colour, 2, cv2.LINE_AA)
+            label = f"#{obj['track_id']} {obj['label']} {obj['confidence']:.0%}"
+            if obj["in_zone"] and obj["dwell"] >= 0.5:
+                label += f"  {obj['dwell']:.1f}s"
+            (text_width, text_height), _ = cv2.getTextSize(
+                label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+            top = max(0, y1 - text_height - 8)
+            cv2.rectangle(frame, (x1, top), (x1 + text_width + 10, top + text_height + 7), colour, -1)
+            cv2.putText(frame, label, (x1 + 5, top + text_height + 2),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (16, 20, 24), 1, cv2.LINE_AA)
+
+        bar = frame.copy()
+        cv2.rectangle(bar, (0, 0), (width, 44), (12, 16, 22), -1)
+        cv2.addWeighted(bar, 0.72, frame, 0.28, 0, frame)
+        colour = STATE_COLOURS[assessment.state]
+        cv2.circle(frame, (22, 23), 7, colour, -1, cv2.LINE_AA)
+        cv2.putText(frame, source_label, (38, 28), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, (210, 220, 232), 1, cv2.LINE_AA)
+        state_text = f"{assessment.state}  {assessment.score}/100"
+        (state_width, _), _ = cv2.getTextSize(state_text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+        cv2.putText(frame, state_text, (max(160, width - state_width - 16), 28),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, colour, 2, cv2.LINE_AA)
+
+        if approach:
+            strip = frame.copy()
+            cv2.rectangle(strip, (0, 44), (width, 74), (32, 24, 18), -1)
+            cv2.addWeighted(strip, 0.7, frame, 0.3, 0, frame)
+            cv2.putText(frame, f"TRAIN APPROACH - {approach_source}", (12, 66),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (80, 180, 250), 1, cv2.LINE_AA)
+
+        if "SIMULATED" in source_label:
+            cv2.putText(frame, "SIMULATED SCENE - NOT REAL FOOTAGE", (12, height - 14),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (90, 190, 235), 1, cv2.LINE_AA)
+        return frame
