@@ -178,6 +178,30 @@ def _build_background(width: int, height: int) -> np.ndarray:
         cv2.line(image, (0, y), (width, y), (178, 180, 184), 5, cv2.LINE_AA)
         cv2.line(image, (0, y + 3), (width, y + 3), (118, 120, 124), 2, cv2.LINE_AA)
 
+    # raised barrier arm on the right shoulder and a crossbuck on the left
+    post_x = int(0.655 * width)
+    cv2.rectangle(image, (post_x - 4, top - 10), (post_x + 4, bottom + 46), (74, 78, 84), -1)
+    arm_start = (post_x, top - 12)
+    arm_end = (post_x - int(0.085 * width), top - 92)
+    for index in range(6):
+        t0, t1 = index / 6, (index + 1) / 6
+        p0 = (int(arm_start[0] + (arm_end[0] - arm_start[0]) * t0),
+              int(arm_start[1] + (arm_end[1] - arm_start[1]) * t0))
+        p1 = (int(arm_start[0] + (arm_end[0] - arm_start[0]) * t1),
+              int(arm_start[1] + (arm_end[1] - arm_start[1]) * t1))
+        cv2.line(image, p0, p1, (46, 46, 200) if index % 2 == 0 else (234, 234, 234),
+                 7, cv2.LINE_AA)
+
+    sign_x, sign_y = int(0.175 * width), top - 62
+    cv2.line(image, (sign_x, bottom + 40), (sign_x, sign_y + 20), (70, 74, 80), 5, cv2.LINE_AA)
+    cv2.line(image, (sign_x - 22, sign_y - 22), (sign_x + 22, sign_y + 22), (236, 236, 236),
+             6, cv2.LINE_AA)
+    cv2.line(image, (sign_x - 22, sign_y + 22), (sign_x + 22, sign_y - 22), (236, 236, 236),
+             6, cv2.LINE_AA)
+
+    cv2.putText(image, "STOP", (int(0.46 * width), int(0.62 * height)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.9, (198, 200, 204), 3, cv2.LINE_AA)
+
     post_x = int(0.855 * width)
     cv2.line(image, (post_x, bottom + 100), (post_x, top - 44), (58, 60, 64), 9, cv2.LINE_AA)
     cv2.rectangle(image, (post_x - 24, top - 96), (post_x + 24, top - 40), (40, 42, 46), -1, cv2.LINE_AA)
@@ -186,7 +210,13 @@ def _build_background(width: int, height: int) -> np.ndarray:
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
     radius = np.sqrt(((xx - width / 2) / (width / 2)) ** 2 + ((yy - height / 2) / (height / 2)) ** 2)
     vignette = np.clip(1.0 - 0.26 * np.clip(radius - 0.35, 0, None), 0, 1)[..., None]
-    return np.clip(image.astype(np.float32) * vignette, 0, 255).astype(np.uint8)
+    graded = np.clip(image.astype(np.float32) * vignette, 0, 255).astype(np.uint8)
+
+    # camera-like grade: slightly muted colour plus fine sensor grain
+    grey = cv2.cvtColor(graded, cv2.COLOR_BGR2GRAY)
+    muted = cv2.addWeighted(graded, 0.84, cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR), 0.16, 0)
+    grain = np.random.default_rng(7).normal(0.0, 3.4, (height, width, 1)).astype(np.float32)
+    return np.clip(muted.astype(np.float32) + grain, 0, 255).astype(np.uint8)
 
 
 def _car(image, cx, feet, scale, colour):
@@ -240,6 +270,12 @@ def _person(image, cx, feet, scale, colour):
              (cx - int(width * 0.34), feet), (38, 42, 52), leg, cv2.LINE_AA)
     cv2.line(image, (cx + int(width * 0.18), feet - int(height * 0.34)),
              (cx + int(width * 0.34), feet), (38, 42, 52), leg, cv2.LINE_AA)
+    arm = max(2, int(2.5 * scale))
+    shoulder = torso_top + int(height * 0.10)
+    cv2.line(image, (cx - width // 2, shoulder), (cx - int(width * 0.95), shoulder + int(height * 0.18)),
+             colour, arm, cv2.LINE_AA)
+    cv2.line(image, (cx + width // 2, shoulder), (cx + int(width * 0.95), shoulder + int(height * 0.18)),
+             colour, arm, cv2.LINE_AA)
     return (cx - width // 2, body_top, cx + width // 2, feet)
 
 

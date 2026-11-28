@@ -2,7 +2,8 @@
 
 **Project ID:** ISET_IP - 028
 **Type:** Academic prototype · camera-based risk awareness
-**Stack:** Python, Streamlit, OpenCV, Ultralytics YOLO, NumPy, Plotly, SQLite, Pytest
+**Stack:** Python, Streamlit, OpenCV, Ultralytics YOLO, NumPy, Plotly, SQLite, PySerial, Pytest
+**Hardware:** Arduino Uno + HC-SR04 + piezo buzzer + LED + SG90 model barrier (table-top only)
 
 > This prototype is not certified railway safety equipment and has no connection to barriers,
 > signals, trackside sensors or train movements. It must never be used to operate railway
@@ -56,15 +57,29 @@ touches the road — rather than the box centre, which behaves better for tall o
 
 SAFE = 0–24, CAUTION = 25–74, HIGH RISK = 75–100. The score ranks attention; it is not a probability.
 
+**Hardware input (optional).** An Arduino node measures the distance to a model train with an
+HC-SR04 sensor, publishes `{"type":"state","distance_cm":…,"approach":…}` JSON lines at 10 Hz and
+accepts `{"cmd":"alert","level":…}` commands. `hardware/serial_link.py` parses those lines
+tolerantly, discards malformed input, treats readings older than 2 s as unavailable, and reports the
+approach flag to the pipeline as source `HARDWARE SENSOR`. The app mirrors the risk state back, so
+the buzzer, LED and servo barrier follow the software. It is a proximity switch on a desk, not a
+train detector, and it is never connected to real railway equipment.
+
 **Simulation.** `simulation/demo_feed.py` renders a perspective crossing with rails, crossing deck,
-blinking signal lamps, vehicles, cyclists and pedestrians using OpenCV primitives. Six scenarios
+crossbuck sign, raised barrier arm, STOP road marking, blinking signal lamps, vehicles, cyclists and
+pedestrians using OpenCV primitives, with a muted colour grade and sensor grain so the scene reads as
+camera footage rather than clip art. Six scenarios
 cover normal traffic, a stalled vehicle, a pedestrian, an approach with a clear crossing, a blocked
 crossing with an approach, and recovery to SAFE. The train approach is an input flag, never a
 detection.
 
 ## 4. Features implemented
 
-- Three-page dashboard: Monitor, History & analytics, About.
+- Three-page operations-console dashboard (header status chips, telemetry strip, gauge risk card,
+  KPI grid, object table, styled navigation) rather than default Streamlit styling.
+- Live video sources: webcam, uploaded clip (paced to the clip's FPS by frame skipping, loops) and
+  the generated demo scene, all through one tested pipeline.
+- Optional Arduino approach-sensor node with two-way serial protocol and mirrored buzzer/LED/barrier.
 - Editable danger zone with presets, normalized input, validation and live preview.
 - Annotated frames with boxes, IDs, class, confidence, dwell time, zone polygon and status banner.
 - SAFE / CAUTION / HIGH RISK card with score bar and factor list.
@@ -76,10 +91,18 @@ detection.
 
 ## 5. Results
 
-Environment: Python 3.12.3, Streamlit 1.67, OpenCV 4.14, NumPy 2.5, pandas 3.1, Plotly 6.9.
+Environment: Python 3.12.3, Streamlit 1.67, OpenCV 5.1, PyTorch 2.15 (CPU), Ultralytics 8.4,
+NumPy 2.5, pandas 3.1, Plotly 6.9.
 
-- **Automated tests:** `pytest -q` → **58 passed** (risk engine 9, zone 12, tracking 6, pipeline 7,
-  demo feed 7, database 9, error paths 5, app smoke 3). No failures, no skips.
+- **Automated tests:** `pytest -q` → **72 passed** (risk engine 9, zone 12, tracking 6, pipeline 7,
+  demo feed 7, camera 5, hardware 9, database 9, error paths 5, app smoke 3). No failures, no skips.
+- **Real YOLO inference:** `yolo11n` on CPU at 640 px takes about **90 ms per frame (~11 fps)** after
+  a 2 s warm-up. On Ultralytics' `bus.jpg` it detected the bus at 0.94 confidence and four persons;
+  the same detections flowed through tracking, the zone test and the risk engine (CAUTION 60/100)
+  with correct boxes, labels and zone overlay.
+- **Real uploaded clip:** a 10 MB pan clip from the same scene was uploaded through the UI and
+  processed end-to-end — 3 road users inside the zone, CAUTION 65/100, correct factor list, events
+  written to SQLite — while playing at the clip's own pace.
 - **Demo pipeline throughput:** 1.5 ms per 800×450 frame (generation, tracking, zone test, risk,
   annotation) on one CPU core in this environment.
 - **UI refresh:** 2.5 frames/s (0.4 s interval, 720 px JPEG frames) through Streamlit, which keeps
@@ -88,9 +111,11 @@ Environment: Python 3.12.3, Streamlit 1.67, OpenCV 4.14, NumPy 2.5, pandas 3.1, 
 - **Scenario coverage verified:** HIGH RISK is reached by the blocked-crossing scenario (score 95–100)
   and by the escape manoeuvre in the recovery scenario; CAUTION by single occupancy and by approach
   with a clear crossing; SAFE by empty scenes.
-- **Not verified here:** real webcam capture, YOLO weight download/inference and audio output, because
-  this build environment has no camera, no torch/ultralytics installation and no audio device. The
-  code paths are present with explicit error messages; they need local verification (README).
+- **Hardware protocol:** verified against a fake serial device in the test suite (parsing, malformed
+  lines, stale readings, alert commands, disconnect). Not verified against a physical Arduino here.
+- **Not verified here:** real webcam capture, a physical Arduino node, and audio output, because this
+  build environment has no camera, no serial device and no audio device. The code paths are present
+  with explicit error messages; they need local verification (README, `hardware/README.md`).
 
 ## 6. Limitations
 
@@ -99,6 +124,8 @@ Environment: Python 3.12.3, Streamlit 1.67, OpenCV 4.14, NumPy 2.5, pandas 3.1, 
 - Lightweight IoU tracking without re-identification; IDs can change after long occlusions.
 - Train approach exists only as an explicitly labelled simulated input; no real train data is used.
 - The risk score is a documented prioritisation rule, not a calibrated probability.
+- The hardware node is a hobby proximity sensor on a table-top model: no speed, direction or
+  reliability guarantees, and no fail-safe behaviour.
 - No integration with barriers, signals, interlocking or any operational railway system, and no
   functional-safety certification.
 

@@ -1,4 +1,4 @@
-"""Reusable dashboard pieces: header, risk card, tables and charts."""
+"""Reusable dashboard pieces: header, telemetry, risk card, lists and charts."""
 
 from __future__ import annotations
 
@@ -10,64 +10,111 @@ import streamlit as st
 
 from config.settings import PROJECT_ID
 
-STATE_COLOURS = {"SAFE": "#3ddc97", "CAUTION": "#f5c451", "HIGH RISK": "#ff6078"}
-_STYLES = {"SAFE": "safe", "CAUTION": "caution", "HIGH RISK": "high"}
+STATE_COLOURS = {"SAFE": "#3ecf8e", "CAUTION": "#f2b544", "HIGH RISK": "#f2556d"}
+TONES = {"SAFE": "safe", "CAUTION": "caution", "HIGH RISK": "high"}
 
 
-def page_header(title: str, subtitle: str, pills=()) -> None:
-    chips = "".join(f'<span class="pill {kind}">{label}</span>' for label, kind in pills)
+def _chip(label: str, tone: str = "") -> str:
+    return f'<span class="chip {tone}"><i></i>{html.escape(str(label))}</span>'
+
+
+def topbar(chips=()) -> None:
+    chip_html = "".join(_chip(label, tone) for label, tone in chips)
     st.markdown(
-        f'<header class="page-head"><div class="eyebrow">{PROJECT_ID}</div>'
-        f"<h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}</p>"
-        f'<div class="pill-row">{chips}</div></header>',
+        '<div class="topbar"><div class="tb-left"><div class="tb-mark">LC</div>'
+        '<div><div class="tb-name">Intelligent Unmanned Level-Crossing Risk Monitor</div>'
+        f'<div class="tb-meta">{PROJECT_ID} · camera-based risk awareness</div></div></div>'
+        f'<div class="tb-right">{chip_html}</div></div>',
         unsafe_allow_html=True,
     )
 
 
-def risk_panel(assessment) -> None:
-    style = _STYLES.get(assessment.state, "safe")
-    factors = "".join(f"<li>{html.escape(str(factor))}</li>" for factor in assessment.factors)
+def page_intro(title: str, subtitle: str) -> None:
     st.markdown(
-        f'<section class="risk-card {style}">'
-        '<div class="risk-top"><span class="risk-dot"></span>'
-        f'<span class="risk-label">{assessment.state}</span>'
-        f'<span class="risk-score">{assessment.score}<small>/100</small></span></div>'
-        f'<div class="risk-bar"><span style="width:{assessment.score}%"></span></div>'
+        f'<div class="page-intro"><h1>{html.escape(title)}</h1>'
+        f"<p>{html.escape(subtitle)}</p></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def telemetry(items) -> None:
+    """items: sequence of (label, value_markup, tone)."""
+    cells = "".join(
+        f'<div class="cell"><div class="k">{html.escape(str(label))}</div>'
+        f'<div class="v">{_chip(value, tone) if tone is not None else html.escape(str(value))}</div></div>'
+        for label, value, tone in items
+    )
+    st.markdown(f'<div class="telemetry">{cells}</div>', unsafe_allow_html=True)
+
+
+def risk_panel(assessment) -> None:
+    tone = TONES.get(assessment.state, "safe")
+    factors = "".join(f"<li>{html.escape(str(factor))}</li>" for factor in assessment.factors)
+    stamp = assessment.timestamp.strftime("%H:%M:%S")
+    st.markdown(
+        f'<section class="risk-panel {tone}" style="--tone:var(--{tone})">'
+        '<div class="risk-head">'
+        f'<div class="gauge" style="--pct:{assessment.score}"><b>{assessment.score}'
+        "<small>/100</small></b></div>"
+        f'<div><div class="risk-state">{assessment.state}</div>'
+        f'<div class="risk-time">updated {stamp}</div></div>'
+        "</div>"
         f'<ul class="risk-factors">{factors}</ul></section>',
         unsafe_allow_html=True,
     )
 
 
-def objects_table(objects) -> None:
+def kpi_grid(items, columns: int = 2) -> None:
+    """items: sequence of (label, value, note)."""
+    cells = "".join(
+        f'<div class="kpi"><span>{html.escape(str(label))}</span>'
+        f"<strong>{html.escape(str(value))}</strong>"
+        f"<em>{html.escape(str(note))}</em></div>"
+        for label, value, note in items
+    )
+    style = f' style="grid-template-columns:repeat({int(columns)},minmax(0,1fr))"'
+    st.markdown(f'<div class="kpis"{style}>{cells}</div>', unsafe_allow_html=True)
+
+
+def objects_list(objects) -> None:
     if not objects:
         st.markdown(
-            '<p class="small-note">No supported road user in view. Supported classes: '
-            "person, bicycle, car, motorcycle, bus, truck.</p>",
+            '<div class="empty-note">No supported road user in view.<br>'
+            "Looking for person, bicycle, car, motorcycle, bus, truck.</div>",
             unsafe_allow_html=True,
         )
         return
-    frame = pd.DataFrame([
-        {
-            "ID": f"#{obj['track_id']}",
-            "Class": str(obj["label"]).title(),
-            "Conf": f"{float(obj['confidence']):.0%}",
-            "Zone": "yes" if obj["in_zone"] else "no",
-            "Dwell": f"{float(obj['dwell']):.1f}s" if obj["in_zone"] else "—",
-        }
-        for obj in objects
-    ])
-    st.dataframe(
-        frame,
-        hide_index=True,
-        width="stretch",
-        height=min(240, 40 + 32 * len(frame)),
-        column_config={
-            "ID": st.column_config.TextColumn("ID", width="small"),
-            "Class": st.column_config.TextColumn("Class", width="small"),
-            "Conf": st.column_config.TextColumn("Conf", width="small"),
-            "Zone": st.column_config.TextColumn("Zone", width="small"),
-            "Dwell": st.column_config.TextColumn("Dwell", width="small"),
-        },
+    rows = [
+        '<div class="obj-row head"><span>ID</span><span>Class</span>'
+        "<span>Conf</span><span>Zone</span><span>Dwell</span></div>"
+    ]
+    for obj in objects:
+        inside = bool(obj["in_zone"])
+        dwell = f"{obj['dwell']:.1f}s" if inside else "—"
+        rows.append(
+            f'<div class="obj-row {"inside" if inside else ""}">'
+            f'<span class="obj-id">#{obj["track_id"]}</span>'
+            f'<span>{html.escape(str(obj["label"]).title())}</span>'
+            f'<span>{float(obj["confidence"]):.0%}</span>'
+            f'<span class="tag {"in" if inside else "out"}">{"in" if inside else "out"}</span>'
+            f"<span>{dwell}</span></div>"
+        )
+    st.markdown(f'<div class="obj-list">{"".join(rows)}</div>', unsafe_allow_html=True)
+
+
+def provenance(lines, label: str = "Provenance") -> None:
+    body = "<br>".join(line.replace("<b>", "<span>").replace("</b>", "</span>") for line in lines)
+    st.markdown(
+        f'<div class="provenance"><b>{html.escape(label)}</b>{body}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def empty_stage(title: str, message: str) -> None:
+    st.markdown(
+        f'<div class="empty-stage"><strong>{html.escape(title)}</strong>'
+        f"<span>{html.escape(message)}</span></div>",
+        unsafe_allow_html=True,
     )
 
 
@@ -75,8 +122,8 @@ def history_table(rows) -> None:
     if not rows:
         st.markdown(
             '<div class="empty-stage"><strong>No events recorded yet</strong>'
-            "Start the demo scene or a live source to record risk states and zone transitions."
-            "</div>",
+            "<span>Start the demo scene or a live source to record risk states and "
+            "danger-zone transitions.</span></div>",
             unsafe_allow_html=True,
         )
         return
@@ -88,22 +135,35 @@ def history_table(rows) -> None:
         "risk_score": "Score", "source": "Source", "objects": "Objects",
         "detail": "Detail", "dwell_seconds": "Dwell (s)", "reason": "Explanation",
     })
-    columns = ["Time", "Event", "Risk", "Score", "Source", "Objects", "Detail", "Dwell (s)", "Explanation"]
-    st.dataframe(frame[columns], hide_index=True, width="stretch", height=420)
+    columns = ["Time", "Event", "Risk", "Score", "Source", "Objects", "Explanation"]
+    st.dataframe(
+        frame[columns], hide_index=True, width="stretch", height=430,
+        column_config={
+            "Time": st.column_config.TextColumn(width=140),
+            "Event": st.column_config.TextColumn(width=100),
+            "Risk": st.column_config.TextColumn(width=85),
+            "Score": st.column_config.NumberColumn(width=55, help="0–100 attention score"),
+            "Source": st.column_config.TextColumn(width=140),
+            "Objects": st.column_config.TextColumn(width=90),
+            "Explanation": st.column_config.TextColumn(width=280),
+        },
+    )
 
 
-def _style(figure, height: int = 300):
+def _style(figure, height: int = 280):
     figure.update_layout(
         height=height,
-        margin=dict(l=16, r=12, t=46, b=16),
+        margin=dict(l=14, r=10, t=42, b=14),
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(17,26,35,0.75)",
-        font=dict(color="#e6eef6", size=12),
+        plot_bgcolor="rgba(17,24,33,0.6)",
+        font=dict(color="#e8eef6", size=11, family="Inter, sans-serif"),
         legend=dict(bgcolor="rgba(0,0,0,0)"),
-        title_font=dict(size=13),
+        title_font=dict(size=12),
     )
-    figure.update_xaxes(gridcolor="rgba(35,49,64,0.7)", zeroline=False, title_font=dict(size=11))
-    figure.update_yaxes(gridcolor="rgba(35,49,64,0.7)", zeroline=False, title_font=dict(size=11))
+    figure.update_xaxes(gridcolor="rgba(34,48,63,0.8)", zeroline=False,
+                        title_font=dict(size=10))
+    figure.update_yaxes(gridcolor="rgba(34,48,63,0.8)", zeroline=False,
+                        title_font=dict(size=10))
     return figure
 
 
@@ -120,14 +180,14 @@ def analytics(rows) -> None:
                   .reindex(["SAFE", "CAUTION", "HIGH RISK"]).fillna(0).astype(int)
                   .reset_index())
         counts.columns = ["Risk", "Events"]
-        figure = px.bar(counts, x="Risk", y="Events", color="Risk",
-                        color_discrete_map=STATE_COLOURS, title="Events by risk level",
-                        text="Events")
+        figure = px.bar(counts, x="Risk", y="Events", color="Risk", text="Events",
+                        color_discrete_map=STATE_COLOURS, title="Events by risk level")
         st.plotly_chart(_style(figure), width="stretch")
     with right:
-        figure = px.line(frame.sort_values("timestamp"), x="timestamp", y="risk_score",
-                         color="risk_level", markers=True, color_discrete_map=STATE_COLOURS,
-                         title="Risk score timeline", labels={"risk_score": "Score", "timestamp": ""})
+        figure = px.area(frame.sort_values("timestamp"), x="timestamp", y="risk_score",
+                         color="risk_level", color_discrete_map=STATE_COLOURS,
+                         title="Risk score timeline",
+                         labels={"risk_score": "Score", "timestamp": ""})
         st.plotly_chart(_style(figure), width="stretch")
 
     classes = (frame["objects"].str.replace(r"#\d+", "", regex=True)
@@ -137,5 +197,5 @@ def analytics(rows) -> None:
     if not classes.empty:
         figure = px.bar(classes, x="Events", y="Object", orientation="h",
                         title="Object classes in recorded events",
-                        color_discrete_sequence=["#f2b544"])
-        st.plotly_chart(_style(figure, height=280), width="stretch")
+                        color_discrete_sequence=["#e8b33f"])
+        st.plotly_chart(_style(figure, height=260), width="stretch")

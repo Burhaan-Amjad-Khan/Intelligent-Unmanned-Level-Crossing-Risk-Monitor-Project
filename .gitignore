@@ -4,6 +4,9 @@ __pycache__/
 .pytest_cache/
 data/*.db
 data/*.png
+data/*.mp4
+data/*.avi
+data/*.mov
 data/.writable
 .streamlit/secrets.toml
 *.pt

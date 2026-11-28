@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import cv2
@@ -19,6 +20,8 @@ class VideoSource:
         self.is_file = False
         self.frames = 0
         self.loop = True
+        self.fps = 0.0
+        self._last_read: float | None = None
 
     @property
     def active(self) -> bool:
@@ -58,8 +61,11 @@ class VideoSource:
                 )
                 return False
             self.capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            reported_fps = float(self.capture.get(cv2.CAP_PROP_FPS) or 0)
+            self.fps = reported_fps if 1.0 <= reported_fps <= 120.0 else 0.0
             self.path = str(source)
             self.frames = 0
+            self._last_read = None
             self.description = f"Playing {label}" if self.is_file else f"Webcam {source} open"
             return True
         except Exception as exc:
@@ -70,20 +76,33 @@ class VideoSource:
     def read(self):
         if not self.active:
             return False, None
+        if self.is_file:
+            self._skip_to_wall_clock()
         ok, frame = self.capture.read()
         if ok:
             self.frames += 1
+            self._last_read = time.monotonic()
             return True, frame
         if self.is_file and self.loop:
             self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
             ok, frame = self.capture.read()
             if ok:
                 self.frames += 1
+                self._last_read = time.monotonic()
                 return True, frame
         self.description = (
             "End of video reached." if self.is_file else "The webcam stopped returning frames."
         )
         return False, None
+
+    def _skip_to_wall_clock(self) -> None:
+        """Drop frames so a recorded clip plays at its real speed, not one frame per tick."""
+        if self.fps <= 0 or self._last_read is None:
+            return
+        behind = int((time.monotonic() - self._last_read) * self.fps) - 1
+        for _ in range(max(0, min(behind, 90))):
+            if not self.capture.grab():
+                break
 
     def release(self) -> None:
         if self.capture is not None:
@@ -95,4 +114,6 @@ class VideoSource:
         self.path = None
         self.is_file = False
         self.frames = 0
+        self.fps = 0.0
+        self._last_read = None
         self.description = "No video source open."
