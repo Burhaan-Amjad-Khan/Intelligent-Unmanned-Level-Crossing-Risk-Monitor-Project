@@ -94,8 +94,9 @@ detection.
 Environment: Python 3.12.3, Streamlit 1.67, OpenCV 5.1, PyTorch 2.15 (CPU), Ultralytics 8.4,
 NumPy 2.5, pandas 3.1, Plotly 6.9.
 
-- **Automated tests:** `pytest -q` → **72 passed** (risk engine 9, zone 12, tracking 6, pipeline 7,
-  demo feed 7, camera 5, hardware 9, database 9, error paths 5, app smoke 3). No failures, no skips.
+- **Automated tests:** `pytest -q` → **79 passed** (risk engine 9, zone 12, tracking 6, pipeline 7,
+  demo feed 7, camera 6, background pipeline 6, hardware 9, database 9, error paths 5, app smoke 3).
+  No failures, no skips.
 - **Real YOLO inference:** `yolo11n` on CPU at 640 px takes about **90 ms per frame (~11 fps)** after
   a 2 s warm-up. On Ultralytics' `bus.jpg` it detected the bus at 0.94 confidence and four persons;
   the same detections flowed through tracking, the zone test and the risk engine (CAUTION 60/100)
@@ -105,9 +106,13 @@ NumPy 2.5, pandas 3.1, Plotly 6.9.
   written to SQLite — while playing at the clip's own pace.
 - **Demo pipeline throughput:** 1.5 ms per 800×450 frame (generation, tracking, zone test, risk,
   annotation) on one CPU core in this environment.
-- **UI refresh:** 2.5 frames/s (0.4 s interval, 720 px JPEG frames) through Streamlit, which keeps
-  the displayed frame and the risk card in step; higher refresh rates made the browser lag behind the
-  analysis and starve the image download.
+- **UI refresh:** the panel reads the newest frame from the background thread every 0.2 s (720 px
+  JPEG inlined in the page), while capture and inference run independently in that thread. The
+  pipeline sustains ~10 frames/s on this 2-core container when it is the only load and 2–4 frames/s
+  while the browser preview also streams.
+- **Responsiveness fix:** Start and Stop were rebuilt on every refresh tick, so clicks landed on
+  detached elements. Moving the controls outside the refreshing panel and the pipeline off the UI
+  thread removed both the frozen page and the unclickable buttons.
 - **Scenario coverage verified:** HIGH RISK is reached by the blocked-crossing scenario (score 95–100)
   and by the escape manoeuvre in the recovery scenario; CAUTION by single occupancy and by approach
   with a clear crossing; SAFE by empty scenes.

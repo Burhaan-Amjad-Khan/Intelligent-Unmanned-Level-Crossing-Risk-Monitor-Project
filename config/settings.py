@@ -38,7 +38,8 @@ HIGH_RISK_SCORE = 75
 ALERT_COOLDOWN_SECONDS = 8
 EVENT_REPEAT_SECONDS = 20
 HISTORY_LIMIT = 400
-FRAME_INTERVAL_SECONDS = 0.4
+# The panel is a reader of the background pipeline, so it can refresh faster than the old 0.4 s.
+FRAME_INTERVAL_SECONDS = 0.2
 FRAME_DISPLAY_WIDTH = 720
 FRAME_JPEG_QUALITY = 72
 

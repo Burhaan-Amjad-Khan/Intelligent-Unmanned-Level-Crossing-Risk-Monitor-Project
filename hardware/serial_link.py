@@ -8,6 +8,7 @@ detections and clearly reports that no approach feed is available.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -69,6 +70,8 @@ class HardwareLink:
         self.state = SensorState()
         self.error: str | None = None
         self.last_command: str | None = None
+        # The pipeline thread and the sidebar can poll at the same time; serialise the port.
+        self._lock = threading.Lock()
 
     @property
     def connected(self) -> bool:
@@ -109,6 +112,10 @@ class HardwareLink:
         self.state = SensorState()
 
     def poll(self, now: float | None = None) -> SensorState:
+        with self._lock:
+            return self._poll(now)
+
+    def _poll(self, now: float | None = None) -> SensorState:
         now = time.monotonic() if now is None else now
         if not self.connected:
             return self.state
@@ -134,6 +141,10 @@ class HardwareLink:
         return self.state
 
     def send(self, payload: dict) -> bool:
+        with self._lock:
+            return self._send(payload)
+
+    def _send(self, payload: dict) -> bool:
         if not self.connected:
             return False
         try:

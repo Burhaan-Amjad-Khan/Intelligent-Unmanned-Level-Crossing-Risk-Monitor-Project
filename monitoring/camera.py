@@ -19,6 +19,7 @@ class VideoSource:
         self.path: str | None = None
         self.is_file = False
         self.frames = 0
+        self.loops = 0
         self.loop = True
         self.fps = 0.0
         self._last_read: float | None = None
@@ -65,6 +66,7 @@ class VideoSource:
             self.fps = reported_fps if 1.0 <= reported_fps <= 120.0 else 0.0
             self.path = str(source)
             self.frames = 0
+            self.loops = 0
             self._last_read = None
             self.description = f"Playing {label}" if self.is_file else f"Webcam {source} open"
             return True
@@ -85,6 +87,7 @@ class VideoSource:
             return True, frame
         if self.is_file and self.loop:
             self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            self.loops += 1
             ok, frame = self.capture.read()
             if ok:
                 self.frames += 1
@@ -114,6 +117,7 @@ class VideoSource:
         self.path = None
         self.is_file = False
         self.frames = 0
+        self.loops = 0
         self.fps = 0.0
         self._last_read = None
         self.description = "No video source open."

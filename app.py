@@ -8,7 +8,8 @@ import time
 import uuid
 from pathlib import Path
 
-import cv2
+import base64
+
 import pandas as pd
 import streamlit as st
 
@@ -20,9 +21,7 @@ from config.settings import (
     CONFIDENCE_RANGE,
     DEFAULT_ZONE,
     EVENT_REPEAT_SECONDS,
-    FRAME_DISPLAY_WIDTH,
     FRAME_INTERVAL_SECONDS,
-    FRAME_JPEG_QUALITY,
     HISTORY_LIMIT,
     MODEL_NAME,
     PROJECT_ID,
@@ -49,6 +48,7 @@ from detection.object_tracker import IouTracker
 from hardware.serial_link import HardwareLink, available_ports
 from monitoring.camera import VideoSource
 from monitoring.danger_zone import parse_zone, zone_preview
+from monitoring.stream_worker import StreamWorker, encode_frame
 from monitoring.video_processor import VideoProcessor
 from risk_engine.risk_calculator import RiskCalculator
 from simulation.demo_feed import SCENARIOS, DemoFeed
@@ -86,6 +86,10 @@ state = st.session_state
 state.setdefault("running", False)
 state.setdefault("monitor", None)
 state.setdefault("processor", None)
+state.setdefault("worker", None)
+state.setdefault("temp_path", None)
+state.setdefault("source_name", None)
+state.setdefault("frames", 0)
 state.setdefault("objects", [])
 state.setdefault("assessment", calculator.assess([]))
 state.setdefault("last_log", None)
@@ -101,17 +105,6 @@ state.setdefault("session_events", 0)
 
 cloud = is_cloud()
 mode_options = ["Demo scene (simulated)"] + ([] if cloud else ["Webcam"]) + ["Video file"]
-
-
-def encode_frame(frame) -> bytes | None:
-    """Downscale and JPEG-encode the annotated frame for the browser."""
-    height, width = frame.shape[:2]
-    if width > FRAME_DISPLAY_WIDTH:
-        scale = FRAME_DISPLAY_WIDTH / width
-        frame = cv2.resize(frame, (FRAME_DISPLAY_WIDTH, int(height * scale)),
-                           interpolation=cv2.INTER_AREA)
-    ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, FRAME_JPEG_QUALITY])
-    return buffer.tobytes() if ok else None
 
 
 # --------------------------------------------------------------------------- sidebar
@@ -239,7 +232,11 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
         ("Danger zone", f"{len(zone)} points", "ok" if not zone_error else "bad"),
     ])
 
-    def stop_monitor():
+    def stop_monitor(reset_stats: bool = True):
+        worker = st.session_state.get("worker")
+        if isinstance(worker, StreamWorker):
+            worker.stop()
+        st.session_state.worker = None
         monitor = st.session_state.get("monitor")
         if isinstance(monitor, VideoSource):
             monitor.release()
@@ -247,6 +244,18 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
         st.session_state.processor = None
         st.session_state.running = False
         st.session_state.last_log = None
+        st.session_state.last_tick = None
+        st.session_state.tone = None
+        if reset_stats:
+            st.session_state.fps = 0.0
+            st.session_state.frames = 0
+        temp_path = st.session_state.get("temp_path")
+        if temp_path:
+            try:
+                Path(temp_path).unlink(missing_ok=True)
+            except OSError:
+                pass
+        st.session_state.temp_path = None
         if link.connected:
             link.alert("SAFE")
             st.session_state.last_hw_alert = "SAFE"
@@ -257,106 +266,152 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
         stop_monitor()
         if demo:
             st.session_state.monitor = DemoFeed(scenario_name)
-        elif mode == "Video file":
+            st.session_state.processor = VideoProcessor(
+                detector=detector, tracker=IouTracker(), calculator=calculator)
+            st.session_state.source_key = source_signature
+            st.session_state.running = True
+            st.session_state.last_frame = None
+            st.session_state.assessment = calculator.assess([])
+            st.session_state.objects = []
+            st.session_state.session_events = 0
+            return
+
+        source = VideoSource()
+        if mode == "Video file":
             if upload is None:
                 st.session_state.notice = "Choose a video file in the sidebar before starting."
-            else:
-                suffix = Path(upload.name).suffix or ".mp4"
-                target = Path(tempfile.gettempdir()) / f"crossing_{uuid.uuid4().hex[:10]}{suffix}"
+                return
+            suffix = Path(upload.name).suffix.lower() or ".mp4"
+            target = Path(tempfile.gettempdir()) / f"crossing_{uuid.uuid4().hex[:10]}{suffix}"
+            try:
                 target.write_bytes(upload.getvalue())
-                source = VideoSource()
-                if source.open(str(target)):
-                    st.session_state.monitor = source
-                else:
-                    st.session_state.notice = source.description
-        else:
-            source = VideoSource()
-            if source.open(int(cam_index)):
-                st.session_state.monitor = source
-            else:
+                st.session_state.temp_path = str(target)
+            except OSError as exc:
+                st.session_state.notice = f"Could not save the uploaded clip: {exc}"
+                return
+            if not source.open(str(target)):
                 st.session_state.notice = source.description
+                return
+            source.description = f"Playing {upload.name}"
+            st.session_state.source_name = upload.name
+            source_label = "LIVE YOLO (REAL VIDEO)"
+        else:
+            if not source.open(int(cam_index)):
+                st.session_state.notice = source.description
+                return
+            st.session_state.source_name = f"Webcam {int(cam_index)}"
+            source_label = "LIVE YOLO (REAL CAMERA)"
 
-        if st.session_state.monitor is None:
-            return
-        st.session_state.processor = VideoProcessor(
-            detector=detector, tracker=IouTracker(), calculator=calculator)
+        with st.spinner("Loading YOLO weights (the first run downloads the model)…"):
+            if not detector.load():
+                source.release()
+                st.session_state.notice = detector.error
+                return
+
+        use_sensor = bool(st.session_state.get("use_hardware"))
+
+        def approach_provider():
+            """Runs on the worker thread, so it must never touch Streamlit."""
+            if not use_sensor or not link.connected:
+                return False, "NO TRAIN FEED", None
+            reading = link.poll()
+            if reading.error:
+                return False, "NO TRAIN FEED", reading
+            return bool(reading.approach), "HARDWARE SENSOR", reading
+
+        processor = VideoProcessor(detector=detector, tracker=IouTracker(),
+                                   calculator=calculator)
+        worker = StreamWorker(source, processor, zone, confidence=confidence,
+                              source_label=source_label, approach_provider=approach_provider)
+        st.session_state.monitor = source
+        st.session_state.processor = processor
+        st.session_state.worker = worker
         st.session_state.source_key = source_signature
         st.session_state.running = True
-        st.session_state.last_log = None
         st.session_state.last_frame = None
+        st.session_state.fps = 0.0
+        st.session_state.frames = 0
         st.session_state.assessment = calculator.assess([])
+        st.session_state.objects = []
         st.session_state.session_events = 0
-        if not demo:
-            with st.spinner("Loading YOLO weights (the first run downloads the model)…"):
-                if not detector.load():
-                    st.session_state.notice = detector.error
+        worker.start()
 
-    def sensor_input():
-        """Return (approach, source_label) from the bench sensor, if it is in use."""
-        if not st.session_state.get("use_hardware") or not link.connected:
-            return False, "NO TRAIN FEED"
-        reading = link.poll()
-        st.session_state.sensor = reading
-        if reading.error:
-            return False, "NO TRAIN FEED"
-        return bool(reading.approach), "HARDWARE SENSOR"
+    def mirror_hardware(state_name):
+        if link.connected and st.session_state.get("last_hw_alert") != state_name:
+            link.alert(state_name)
+            st.session_state.last_hw_alert = state_name
 
-    def next_result():
-        monitor = st.session_state.monitor
-        processor = st.session_state.processor
-        if monitor is None or processor is None:
-            return None
-        if isinstance(monitor, DemoFeed):
-            packet = monitor.step()
-            return processor.process(
-                packet.frame, zone, detections=packet.detections,
-                approach=packet.approach, approach_source="SIMULATED FEED",
-                source_label="DEMO SCENE (SIMULATED)", now=time.monotonic(),
-            )
-        ok, frame = monitor.read()
-        if not ok:
-            st.session_state.notice = monitor.description
-            stop_monitor()
-            return None
-        approach, approach_source = sensor_input()
-        return processor.process(
-            frame, zone, confidence=confidence, approach=approach,
-            approach_source=approach_source, source_label="LIVE YOLO (REAL CAMERA)",
-            now=time.monotonic(),
-        )
-
-    def log_result(result):
-        st.session_state.assessment = result.assessment
-        st.session_state.objects = result.objects
+    def log_entry(assessment, objects, transitions, approach):
         if db_error:
             return
-        label = "Demo scene (simulated)" if demo else "Live camera"
-        if result.approach and link.connected:
-            label = "Live camera + sensor"
+        objects = list(objects)
+        if demo:
+            label = "Demo scene (simulated)"
+        else:
+            label = "Uploaded video" if mode == "Video file" else "Live camera"
+        if approach and link.connected:
+            label = f"{label} + sensor"
         try:
-            for transition in result.transitions:
+            for transition in transitions:
                 db.add_event(
-                    result.assessment, event_type=transition["kind"], source=label,
-                    objects=result.objects, approach=result.approach,
+                    assessment, event_type=transition["kind"], source=label,
+                    objects=objects, approach=approach,
                     detail=f"{str(transition['label']).title()} #{transition['track_id']}",
                 )
                 st.session_state.session_events += 1
-            signature = (
-                result.assessment.state,
-                tuple(sorted(obj["label"] for obj in result.objects if obj["in_zone"])),
-            )
+            signature = (assessment.state,
+                         tuple(sorted(obj["label"] for obj in objects if obj["in_zone"])))
             previous = st.session_state.last_log
             now = time.monotonic()
             changed = previous is None or previous[0][0] != signature[0]
-            repeat = (result.assessment.state != "SAFE" and previous is not None
+            repeat = (assessment.state != "SAFE" and previous is not None
                       and now - previous[1] >= EVENT_REPEAT_SECONDS)
             if changed or repeat:
-                db.add_event(result.assessment, event_type="RISK", source=label,
-                             objects=result.objects, approach=result.approach)
+                db.add_event(assessment, event_type="RISK", source=label,
+                             objects=objects, approach=approach)
                 st.session_state.last_log = (signature, now)
                 st.session_state.session_events += 1
         except Exception as exc:
             st.session_state.notice = f"Could not save the event: {exc}"
+
+    def next_demo_result():
+        monitor = st.session_state.monitor
+        processor = st.session_state.processor
+        if not isinstance(monitor, DemoFeed) or processor is None:
+            return None
+        packet = monitor.step()
+        return processor.process(
+            packet.frame, zone, detections=packet.detections,
+            approach=packet.approach, approach_source="SIMULATED FEED",
+            source_label="DEMO SCENE (SIMULATED)", now=time.monotonic(),
+        )
+
+    def pull_worker_frames():
+        """Copy whatever the background pipeline produced; this never waits for inference."""
+        worker = st.session_state.worker
+        if not isinstance(worker, StreamWorker):
+            return
+        for record in worker.drain():
+            log_entry(record.assessment, record.objects, record.transitions, record.approach)
+            st.session_state.assessment = record.assessment
+            st.session_state.objects = list(record.objects)
+            if record.sensor is not None:
+                st.session_state.sensor = record.sensor
+            mirror_hardware(record.assessment.state)
+        snapshot = worker.snapshot()
+        if snapshot.jpeg:
+            st.session_state.last_frame = snapshot.jpeg
+        if snapshot.frames:
+            st.session_state.frames = snapshot.frames
+        if snapshot.fps:
+            st.session_state.fps = snapshot.fps
+        if not worker.running:
+            # End of clip or a capture failure: refresh the whole page so the controls and
+            # the message match the stopped state instead of waiting for the next click.
+            if worker.error and not st.session_state.notice:
+                st.session_state.notice = worker.error
+            stop_monitor(reset_stats=False)
+            st.rerun(scope="app")
 
     def caption_text():
         fps = st.session_state.fps
@@ -397,65 +452,78 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
                                             and link.connected) else "no feed"
         distance = (f" ({sensor.distance_cm:.0f} cm)" if sensor and sensor.distance_cm is not None
                     and st.session_state.get("use_hardware") else "")
-        return ["Frames: real camera or video file",
+        frames = "uploaded video file" if mode == "Video file" else "live webcam"
+        return [f"Frames: {frames}",
                 "Detections: genuine YOLO output",
                 f"Approach: {sensor_text}{distance}"]
 
-    @st.fragment(run_every=FRAME_INTERVAL_SECONDS, key="monitor-panel")
-    def monitor_panel():
-        current = st.session_state
-        if current.running and current.source_key != source_signature:
-            start_monitor()
+    if st.session_state.running and st.session_state.source_key != source_signature:
+        start_monitor()
 
-        controls = st.columns([0.85, 0.85, 3.2], vertical_alignment="center")
-        if controls[0].button("Start" if not current.running else "Restart",
-                              type="primary", width="stretch"):
-            start_monitor()
-            st.rerun()
-        if controls[1].button("Stop", width="stretch", disabled=not current.running):
-            stop_monitor()
-        with controls[2]:
-            if current.running:
-                st.markdown(
-                    '<div class="live-line"><span class="live-dot"></span>'
-                    f"streaming · {current.fps:.1f} fps · {source_short.lower()}</div>",
-                    unsafe_allow_html=True,
-                )
-            else:
-                st.markdown(
-                    '<div class="live-line"><span class="live-dot idle"></span>idle · press start</div>',
-                    unsafe_allow_html=True,
-                )
+    # Controls stay outside the ticking fragment: a button that is rebuilt several times a
+    # second cannot be clicked reliably, which is what made Start and Stop feel broken.
+    controls = st.columns([0.85, 0.85, 3.2], vertical_alignment="center")
+    if controls[0].button("Start" if not st.session_state.running else "Restart",
+                          type="primary", width="stretch"):
+        start_monitor()
+        # The header and telemetry above were drawn before the pipeline existed.
+        st.rerun()
+    if controls[1].button("Stop", width="stretch", disabled=not st.session_state.running):
+        stop_monitor()
+        st.rerun()
+    with controls[2]:
+        if st.session_state.running:
+            st.markdown(
+                '<div class="live-line"><span class="live-dot"></span>'
+                f"streaming · {source_short.lower()}</div>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<div class="live-line"><span class="live-dot idle"></span>idle · press start</div>',
+                unsafe_allow_html=True,
+            )
 
-        if st.session_state.notice:
-            st.warning(st.session_state.notice)
-        if zone_error:
-            st.info(f"Using the default zone: {zone_error}")
-        if db_error:
-            st.error(db_error)
+    if st.session_state.notice:
+        st.warning(st.session_state.notice)
+    if zone_error:
+        st.info(f"Using the default zone: {zone_error}")
+    if db_error:
+        st.error(db_error)
 
-        result = next_result() if st.session_state.running else None
-        if result is not None and result.frame is not None:
-            log_result(result)
-            st.session_state.last_frame = encode_frame(result.frame)
-            now = time.monotonic()
-            previous = st.session_state.last_tick
-            if previous:
-                instantaneous = 1.0 / max(1e-3, now - previous)
-                st.session_state.fps = 0.75 * st.session_state.fps + 0.25 * instantaneous
-            st.session_state.last_tick = now
-            if link.connected and st.session_state.get("last_hw_alert") != result.assessment.state:
-                link.alert(result.assessment.state)
-                st.session_state.last_hw_alert = result.assessment.state
+    @st.fragment(run_every=FRAME_INTERVAL_SECONDS, key="live-view")
+    def live_view():
+        if st.session_state.running and not demo:
+            pull_worker_frames()
+        elif st.session_state.running:
+            result = next_demo_result()
+            if result is not None and result.frame is not None:
+                log_entry(result.assessment, result.objects, result.transitions, result.approach)
+                st.session_state.last_frame = encode_frame(result.frame)
+                st.session_state.assessment = result.assessment
+                st.session_state.objects = result.objects
+                st.session_state.frames += 1
+                now = time.monotonic()
+                previous = st.session_state.last_tick
+                if previous:
+                    instantaneous = 1.0 / max(1e-3, now - previous)
+                    st.session_state.fps = (0.75 * st.session_state.fps + 0.25 * instantaneous
+                                            if st.session_state.fps else instantaneous)
+                st.session_state.last_tick = now
+                mirror_hardware(result.assessment.state)
 
         video_col, side_col = st.columns([1.7, 1], gap="medium")
         with video_col:
             if st.session_state.last_frame is not None:
-                st.image(st.session_state.last_frame, width="stretch")
+                payload = base64.b64encode(st.session_state.last_frame).decode("ascii")
                 st.markdown(
-                    f'<div class="stage-note">{caption_text() if result is not None else "Stopped · last processed frame retained"}</div>',
+                    '<img class="stage-frame" alt="Annotated level-crossing frame" '
+                    f'src="data:image/jpeg;base64,{payload}">',
                     unsafe_allow_html=True,
                 )
+                note = (caption_text() if st.session_state.running
+                        else "Stopped · last processed frame retained")
+                st.markdown(f'<div class="stage-note">{note}</div>', unsafe_allow_html=True)
             else:
                 title, message = empty_message()
                 empty_stage(title, message)
@@ -485,7 +553,7 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             st.audio(tone["wav"], format="audio/wav", autoplay=True)
             tone["shown"] = True
 
-    monitor_panel()
+    live_view()
 
 
 def render_history():
@@ -602,6 +670,13 @@ functional-safety assessment before any real deployment.
 """
         )
 
+
+if page != "Monitor":
+    background_worker = st.session_state.get("worker")
+    if isinstance(background_worker, StreamWorker):
+        background_worker.stop()
+    st.session_state.worker = None
+    st.session_state.running = False
 
 if mode.startswith("Demo"):
     model_chip = ("simulated feed", "warn")

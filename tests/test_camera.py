@@ -51,6 +51,16 @@ def test_clip_loops_at_the_end(clip):
     source.release()
 
 
+def test_loop_counter_marks_each_restart(clip):
+    source = VideoSource()
+    source.open(str(clip))
+    for _ in range(25):  # the clip holds 20 frames, so at least one loop must happen
+        source.read()
+    assert source.loops >= 1
+    source.release()
+    assert source.loops == 0
+
+
 def test_missing_file_and_unsupported_extension(tmp_path):
     source = VideoSource()
     assert source.open(str(tmp_path / "nope.mp4")) is False

@@ -79,10 +79,12 @@ The app opens at <http://localhost:8501>. macOS/Linux: use `python3 -m venv .ven
 
 | Check | Result |
 | --- | --- |
-| YOLO `yolo11n` inference, CPU, 640 px | ~90 ms per frame (~11 fps) after a 2 s warm-up |
-| Real detection on a real photo/video | bus 0.94 + 4 persons on Ultralytics `bus.jpg`, correct zone occupancy |
-| Uploaded clip playback | paced to the clip's own FPS by skipping frames, so a 25 fps clip plays near real time |
-| UI update rate | 2.5 frames/s (0.4 s interval, 720 px JPEG) — higher rates starved the browser image download |
+| YOLO `yolo11n` inference, CPU, 640 px | ~90 ms per frame (~11 fps) once loaded; `load()` now runs the warm-up inference so the first frame is not slow |
+| Real detection on an uploaded clip | 4–5 road users per frame (bus 0.71, persons 0.80–0.86) with correct zone occupancy |
+| Uploaded clip playback | paced to the clip's own FPS by skipping frames, so a 25 fps clip plays at real speed |
+| Pipeline | background thread: capture → YOLO → tracking → risk; the page never waits for inference |
+| Analysis rate | ~10 frames/s on this 2-core container with only the pipeline running, 2–4 frames/s while the browser preview also streams |
+| UI refresh | 5 frames/s (0.2 s interval, 720 px JPEG inlined in the page); Start/Stop sit outside the refreshing panel so they stay clickable |
 
 These numbers are from the development container, not a benchmark of a target machine.
 
@@ -106,7 +108,8 @@ detection/detector.py      Ultralytics wrapper with readable failure messages
 detection/object_tracker.py IoU tracker with stable IDs and zone dwell state
 monitoring/danger_zone.py  polygon parsing, ground-point test, drawing, preview
 monitoring/video_processor.py  detection → tracking → zone → risk → annotated frame
-monitoring/camera.py       webcam/file capture with looping and error messages
+monitoring/camera.py       webcam/file capture with looping, wall-clock pacing and error messages
+monitoring/stream_worker.py  background capture → detection thread the UI reads frames from
 risk_engine/risk_calculator.py  transparent rule engine with factors
 alerts/alarm.py            cooldown-protected system beep / browser tone
 database/db_manager.py     SQLite event store (history, filters, summary)
@@ -124,11 +127,13 @@ tools/generate_report.py   renders PROJECT_REPORT.md to reports/project_report.p
 pytest -q
 ```
 
-72 automated tests cover the risk weights and levels, zone parsing/validation, ground-point
+79 automated tests cover the risk weights and levels, zone parsing/validation, ground-point
 membership, tracking IDs and expiry, zone entry/exit transitions, the demo feed's determinism and
-simulation labels, video capture (fps detection, wall-clock frame skipping, looping, missing files),
-the serial bridge (JSON parsing, malformed lines, stale readings, alert commands, connection errors),
-database roundtrip/filters/validation, error paths and a headless Streamlit smoke test of every page.
+simulation labels, video capture (fps detection, wall-clock frame skipping, looping, loop counter,
+missing files), the background pipeline (frame records, sensor hand-off, stop, processor failure,
+loop reset, JPEG encoding), the serial bridge (JSON parsing, malformed lines, stale readings, alert
+commands, connection errors), database roundtrip/filters/validation, error paths and a headless
+Streamlit smoke test of every page.
 
 Automated tests do not exercise a physical webcam, a downloaded YOLO model, a real Arduino or audio
 output — see [demo/DEMONSTRATION_SCRIPT.md](demo/DEMONSTRATION_SCRIPT.md) for the manual checks.
@@ -141,6 +146,7 @@ output — see [demo/DEMONSTRATION_SCRIPT.md](demo/DEMONSTRATION_SCRIPT.md) for 
 | YOLO model fails to load | Check the internet connection; Ultralytics downloads `yolo11n.pt` on first use. The demo scene keeps working without it. |
 | Webcam does not open | Close other apps using the camera (Teams, Zoom), try another index, or use a video file. Hosted runtimes cannot use a webcam. |
 | Uploaded video shows no frames | Re-encode to H.264 MP4 (`ffmpeg -i in.mov -vcodec libx264 out.mp4`). |
+| Analysis is slow on the uploaded clip | Each frame costs ~100 ms of CPU inference. The clip still plays at its own speed; close other CPU-heavy apps, use a shorter clip, or run on a machine with more than two cores. The caption reports the real analysed rate. |
 | `libGL.so.1` error on Linux hosts | Install `libgl1 libglib2.0-0` (already listed in `packages.txt`). |
 | No sound | Windows uses the system beep; browsers may block autoplay until you interact with the page. |
 | Event history is empty | Start a run; events are written for every risk-state change and zone entry/exit. |

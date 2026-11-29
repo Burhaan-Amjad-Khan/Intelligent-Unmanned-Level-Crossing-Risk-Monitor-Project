@@ -144,6 +144,8 @@ a{color:var(--accent);}
 .provenance span{color:var(--accent);}
 
 /* ----------------------------------------------------------------- stage */
+.stage-frame{display:block;width:100%;height:auto;border-radius:var(--radius);
+  border:1px solid #24313d;background:#0a1017;}
 .stage-note{font:10.5px var(--mono);color:var(--faint);margin-top:6px;letter-spacing:.02em;}
 .empty-stage{
   border:1px dashed #2a3a4a;border-radius:var(--radius);padding:52px 22px;text-align:center;
