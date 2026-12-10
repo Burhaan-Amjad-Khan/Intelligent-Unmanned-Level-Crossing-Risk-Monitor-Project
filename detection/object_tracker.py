@@ -1,11 +1,16 @@
-"""Small IoU tracker: stable IDs across frames, no external dependency."""
+"""Small IoU tracker: stable IDs across frames, no external dependency.
+
+Each track keeps a short ring buffer of ground-point samples so the trajectory
+module can estimate motion and predict danger-zone entries.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Iterable, List
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from detection.detector import Detection
+from detection.trajectory import MAX_HISTORY_POINTS, ground_point_of
 
 
 @dataclass
@@ -18,9 +23,16 @@ class Track:
     last_seen: float
     in_zone: bool = False
     zone_since: float | None = None
+    ground_history: list[tuple[float, tuple[int, int]]] = field(default_factory=list)
 
     def dwell(self, now: float) -> float:
         return max(0.0, now - self.zone_since) if self.zone_since is not None else 0.0
+
+    def observe_ground(self, bbox, now: float) -> None:
+        """Record this frame's ground contact point for trajectory prediction."""
+        self.ground_history.append((now, ground_point_of(bbox)))
+        if len(self.ground_history) > MAX_HISTORY_POINTS:
+            del self.ground_history[: len(self.ground_history) - MAX_HISTORY_POINTS]
 
 
 def iou(first, second) -> float:
@@ -49,7 +61,7 @@ class IouTracker:
         self.tracks.clear()
         self._next_id = 1
 
-    def update(self, detections: Iterable[Detection], now: float) -> List[Track]:
+    def update(self, detections: Iterable[Detection], now: float) -> list[Track]:
         detections = list(detections)
         pairs = []
         for detection_index, detection in enumerate(detections):
@@ -74,6 +86,7 @@ class IouTracker:
         for track_id, detection in matched.items():
             track = self.tracks[track_id]
             track.bbox, track.confidence, track.last_seen = detection.bbox, detection.confidence, now
+            track.observe_ground(detection.bbox, now)
             active.append(track)
 
         for index, detection in enumerate(detections):
@@ -84,6 +97,7 @@ class IouTracker:
             track = Track(self._next_id, detection.label, detection.confidence,
                           detection.bbox, now, now)
             self.tracks[track.track_id] = track
+            track.observe_ground(detection.bbox, now)
             self._next_id += 1
             active.append(track)
 

@@ -8,13 +8,19 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from config.settings import (
+    MIN_APPROACH_SPEED_RATIO,
+    PREDICTION_HORIZON_SECONDS,
+)
 from detection.object_tracker import IouTracker
-from monitoring.danger_zone import contains, draw_zone
+from detection.trajectory import predict_zone_entry
+from monitoring.danger_zone import contains, draw_zone, polygon
 from risk_engine.risk_calculator import RiskAssessment, RiskCalculator
 
 STATE_COLOURS = {"SAFE": (140, 220, 100), "CAUTION": (80, 200, 245), "HIGH RISK": (90, 90, 250)}
 BOX_COLOUR_INSIDE = (80, 80, 250)
 BOX_COLOUR_OUTSIDE = (130, 215, 140)
+APPROACH_COLOUR = (60, 170, 250)  # amber arrow + ETA for objects closing on the zone
 
 
 @dataclass
@@ -48,6 +54,7 @@ class VideoProcessor:
 
         objects: list[dict] = []
         transitions: list[dict] = []
+        zone_px = polygon(zone, width, height)
         for track in self.tracker.update(detections, now):
             hit = contains(track.bbox, zone, width, height)
             if hit.inside and not track.in_zone:
@@ -58,6 +65,13 @@ class VideoProcessor:
                 transitions.append({"kind": "ZONE_EXIT", "track_id": track.track_id,
                                     "label": track.label, "dwell": round(track.dwell(now), 1)})
                 track.in_zone, track.zone_since = False, None
+            approach_hit = None
+            if not track.in_zone:
+                approach_hit = predict_zone_entry(
+                    track.ground_history, zone_px, now=now,
+                    horizon=PREDICTION_HORIZON_SECONDS,
+                    min_speed=MIN_APPROACH_SPEED_RATIO * height,
+                )
             objects.append({
                 "track_id": track.track_id,
                 "label": track.label,
@@ -65,6 +79,9 @@ class VideoProcessor:
                 "bbox": track.bbox,
                 "in_zone": track.in_zone,
                 "dwell": round(track.dwell(now), 1),
+                "approaching": approach_hit is not None,
+                "eta": approach_hit.eta if approach_hit else None,
+                "entry_point": approach_hit.point if approach_hit else None,
                 "source": "SIMULATED" if "SIMULATED" in source_label else "REAL_YOLO",
             })
 
@@ -92,6 +109,19 @@ class VideoProcessor:
             cv2.rectangle(frame, (x1, top), (x1 + text_width + 10, top + text_height + 7), colour, -1)
             cv2.putText(frame, label, (x1 + 5, top + text_height + 2),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (16, 20, 24), 1, cv2.LINE_AA)
+
+            if obj.get("approaching") and obj.get("eta") is not None \
+                    and obj.get("entry_point") is not None:
+                eta = obj["eta"]
+                entry_x, entry_y = obj["entry_point"]
+                entry_x = min(max(0, int(entry_x)), width - 1)
+                entry_y = min(max(0, int(entry_y)), height - 1)
+                cv2.arrowedLine(frame, (int((x1 + x2) / 2), int(y2)),
+                                (entry_x, entry_y), APPROACH_COLOUR, 2,
+                                cv2.LINE_AA, tipLength=0.12)
+                eta_text = f"ETA {eta:.1f}s"
+                cv2.putText(frame, eta_text, (int((x1 + x2) / 2) + 8, int(y2) - 6),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.48, APPROACH_COLOUR, 1, cv2.LINE_AA)
 
         bar = frame.copy()
         cv2.rectangle(bar, (0, 0), (width, 44), (12, 16, 22), -1)

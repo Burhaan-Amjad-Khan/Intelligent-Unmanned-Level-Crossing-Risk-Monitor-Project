@@ -5,7 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from config.settings import CAUTION_SCORE, HIGH_RISK_SCORE, VULNERABLE_CLASSES
+from config.settings import (
+    APPROACHING_BASE_SCORE,
+    APPROACHING_MAX_OBJECTS,
+    APPROACHING_PER_EXTRA,
+    CAUTION_SCORE,
+    HIGH_RISK_SCORE,
+    VULNERABLE_CLASSES,
+)
 
 LEVELS = {"SAFE": 0, "CAUTION": 1, "HIGH RISK": 2}
 
@@ -24,10 +31,11 @@ class RiskAssessment:
 
 
 class RiskCalculator:
-    """Scores zone occupancy, dwell time and train-approach input.
+    """Scores zone occupancy, dwell time, approaching motion and train-approach input.
 
     Weights: approach 35, occupancy 45-55, sustained dwell up to 30,
-    vulnerable road user 5, simultaneous approach + occupancy 10. Capped at 100.
+    vulnerable road user 5, objects moving towards the zone 10-25,
+    simultaneous approach + occupancy 10. Capped at 100.
     """
 
     def assess(self, objects=(), approach: bool = False,
@@ -64,6 +72,21 @@ class RiskCalculator:
             if vulnerable:
                 score += 5
                 factors.append(f"Vulnerable road user involved ({', '.join(vulnerable)}).")
+
+        approaching = [obj for obj in objects if obj.get("approaching") and not obj.get("in_zone")]
+        if approaching:
+            count = min(len(approaching), APPROACHING_MAX_OBJECTS)
+            score += APPROACHING_BASE_SCORE + APPROACHING_PER_EXTRA * (count - 1)
+            nearest_eta = min(float(obj.get("eta") or 0.0) for obj in approaching)
+            labels = ", ".join(sorted({str(obj.get("label", "object")).title()
+                                       for obj in approaching[:APPROACHING_MAX_OBJECTS]}))
+            factors.append(
+                f"{count} road user{'s' if count > 1 else ''} moving towards the danger zone "
+                f"({labels}); nearest projected entry in ~{nearest_eta:.1f} s."
+            )
+            if approach:
+                score += 5
+                factors.append("Approach input coincides with traffic closing on the zone.")
 
         if approach and in_zone:
             score += 10

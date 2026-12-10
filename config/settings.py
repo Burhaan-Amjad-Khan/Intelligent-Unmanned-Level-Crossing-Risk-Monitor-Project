@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 APP_TITLE = "Intelligent Unmanned Level-Crossing Risk Monitor"
 APP_TAGLINE = "Camera-based risk awareness for unmanned railway level crossings"
+APP_VERSION = "2.0.0"
 PROJECT_ID = "ISET_IP - 028"
 SAFETY_NOTICE = (
     "Educational computer-vision prototype. Not certified railway safety equipment and not "
@@ -33,6 +34,11 @@ ZONE_PRESETS = {
 # --- Risk engine ---------------------------------------------------------------
 CAUTION_SCORE = 25
 HIGH_RISK_SCORE = 75
+APPROACHING_BASE_SCORE = 25   # object heading towards the zone: attention level on its own
+APPROACHING_PER_EXTRA = 5     # each additional approaching object
+APPROACHING_MAX_OBJECTS = 4   # cap so a crowded frame cannot dominate the score
+PREDICTION_HORIZON_SECONDS = 5.0   # look-ahead window for time-to-zone estimates
+MIN_APPROACH_SPEED_RATIO = 0.015  # of frame height per second; slower drift is ignored
 
 # --- Runtime -------------------------------------------------------------------
 ALERT_COOLDOWN_SECONDS = 8
@@ -73,3 +79,13 @@ def data_dir() -> Path:
 def database_path() -> Path:
     override = os.getenv("CROSSING_DB_PATH", "").strip()
     return Path(override) if override else data_dir() / "crossing_monitor.db"
+
+
+def log_dir() -> Path:
+    """Folder for rotating application logs (data/logs, or the temp fallback)."""
+    override = os.getenv("CROSSING_LOG_DIR", "").strip()
+    if override:
+        return Path(override)
+    if _writable(ROOT / "data"):
+        return ROOT / "data" / "logs"
+    return Path("/tmp/crossing_monitor") / "logs"

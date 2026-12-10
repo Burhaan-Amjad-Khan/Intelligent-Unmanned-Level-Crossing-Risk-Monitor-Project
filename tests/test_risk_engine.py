@@ -53,6 +53,45 @@ def test_object_outside_zone_does_not_raise_risk():
     assert calculator.assess([road_user(in_zone=False)]).state == "SAFE"
 
 
+def approaching(label="car", eta=2.5):
+    return {"label": label, "confidence": 0.9, "in_zone": False, "dwell": 0.0,
+            "approaching": True, "eta": eta}
+
+
+def test_single_approaching_object_lifts_score_to_caution():
+    result = calculator.assess([approaching()])
+    assert result.state == "CAUTION"
+    assert result.score == 25
+    assert any("moving towards" in factor.lower() for factor in result.factors)
+    assert any("~2.5" in factor for factor in result.factors)
+
+
+def test_multiple_approaching_objects_add_up_with_a_cap():
+    one = calculator.assess([approaching()])
+    two = calculator.assess([approaching(), approaching("truck", 4.0)])
+    five = calculator.assess([approaching(f"car-{i}", 3.0 + i) for i in range(5)])
+    assert two.score == one.score + 5
+    assert five.score == 25 + 5 * 3  # capped at APPROACHING_MAX_OBJECTS
+
+
+def test_approaching_object_inside_the_zone_does_not_double_count():
+    inside_and_flagged = {"label": "car", "confidence": 0.9, "in_zone": True, "dwell": 0.0,
+                          "approaching": True, "eta": 1.0}
+    result = calculator.assess([inside_and_flagged])
+    assert result.score == 45  # occupancy only; approaching is ignored for zone members
+
+
+def test_approach_input_plus_closing_traffic_adds_the_combination_weight():
+    without = calculator.assess([approaching()])
+    with_input = calculator.assess([approaching()], True, "SIMULATED FEED")
+    assert with_input.score == without.score + 35 + 5
+
+
+def test_stale_eta_does_not_crash_the_factor_text():
+    result = calculator.assess([approaching(eta=None)])
+    assert result.state == "CAUTION"
+
+
 def test_reason_always_explains_the_state():
     cases = (([], False), ([road_user()], False), ([], True), ([road_user("person", 30)], True))
     for objects, approach in cases:

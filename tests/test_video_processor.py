@@ -73,3 +73,31 @@ def test_source_is_marked_simulated_for_demo_frames():
     result = processor.process(FRAME, DEFAULT_ZONE, detections=inside,
                                source_label="DEMO SCENE (SIMULATED)", now=0.0)
     assert result.objects[0]["source"] == "SIMULATED"
+
+
+def test_fast_mover_outside_the_zone_is_flagged_approaching():
+    processor = VideoProcessor()
+    zone = [(0.5, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 1.0)]  # right half of the frame
+    # Ground point runs at 120 px/s from x=40 towards the zone at x=320 on a 640x480 frame.
+    for step in range(4):
+        x = 40 + 120 * step * 0.5
+        detection = [Detection("car", 0.9, (int(x), 300, int(x) + 120, 460))]
+        result = processor.process(FRAME, zone, detections=detection, now=step * 0.5)
+    assert result.objects[0]["in_zone"] is False
+    assert result.objects[0]["approaching"] is True
+    assert 0.0 < result.objects[0]["eta"] <= 5.0
+    assert result.objects[0]["entry_point"] is not None
+    assert result.assessment.state == "CAUTION"
+    assert any("moving towards" in factor.lower() for factor in result.assessment.factors)
+
+
+def test_stationary_object_outside_the_zone_is_not_approaching():
+    processor = VideoProcessor()
+    zone = [(0.5, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 1.0)]  # right half; car sits far left
+    detection = [Detection("car", 0.9, (10, 300, 130, 460))]
+    processor.process(FRAME, zone, detections=detection, now=0.0)
+    for step in range(1, 4):
+        result = processor.process(FRAME, zone, detections=detection, now=step * 0.5)
+    assert result.objects[0]["approaching"] is False
+    assert result.objects[0]["eta"] is None
+    assert result.assessment.state == "SAFE"

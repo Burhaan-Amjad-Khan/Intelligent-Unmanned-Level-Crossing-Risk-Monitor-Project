@@ -152,6 +152,46 @@ def test_a_looping_clip_resets_track_ids_and_dwell():
     assert processor.tracker.resets == 2
 
 
+def test_transient_webcam_failures_do_not_kill_the_pipeline():
+    class HiccupSource(FakeSource):
+        """Fails the 2nd and 3rd read like a webcam dropping frames, then recovers."""
+
+        def __init__(self):
+            super().__init__(frames=4)
+            self.failed_reads = 0
+
+        def read(self):
+            if self.reads in (1, 2) and self.failed_reads < 2:
+                self.failed_reads += 1
+                self.description = "The webcam stopped returning frames."
+                return False, None
+            return super().read()
+
+    source = HiccupSource()
+    worker = StreamWorker(source, FakeProcessor(), ZONE)
+    worker.start()
+    run_until_finished(worker)
+
+    assert worker.snapshot().frames == 4
+    assert worker.error == "End of video reached."
+
+
+def test_repeated_failures_still_stop_the_worker_with_a_message():
+    class DeadSource(FakeSource):
+        def read(self):
+            self.description = "Camera unplugged."
+            return False, None
+
+    source = DeadSource()
+    source.is_file = False
+    worker = StreamWorker(source, FakeProcessor(), ZONE)
+    worker.start()
+    run_until_finished(worker, timeout=10.0)
+
+    assert worker.error == "Camera unplugged."
+    assert source.released is True
+
+
 def test_encode_frame_downscales_and_handles_empty_frames():
     encoded = encode_frame(np.zeros((480, 1280, 3), np.uint8), width=640)
     assert encoded[:2] == b"\xff\xd8"
