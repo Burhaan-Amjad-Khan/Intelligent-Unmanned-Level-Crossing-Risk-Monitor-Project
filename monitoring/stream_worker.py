@@ -2,12 +2,18 @@
 
 Streamlit reruns the monitor panel on a timer. Doing capture and YOLO inside that tick meant one
 slow inference froze the page, stalled the Stop button, and stopped a recorded clip from running at
-its own speed. ``StreamWorker`` moves that work to a daemon thread and publishes a small immutable
+its own speed. ``StreamWorker`` moves that work to daemon threads and publishes a small immutable
 snapshot; the UI only reads it.
+
+Reading and inference run on separate threads on purpose. A reader thread walks the video frame by
+frame and hands frames to the worker through a tiny drop-oldest queue, so a recorded clip keeps
+playing at its own pace even when inference is slower than the clip: the worker simply scores the
+newest frames it can instead of dragging the video behind wall clock time.
 """
 
 from __future__ import annotations
 
+import queue
 import threading
 import time
 
@@ -61,9 +67,20 @@ class Snapshot:
         self.running = running
 
 
-class StreamWorker:
-    """Runs one video source in a daemon thread until it stops, fails or reaches the end."""
+# Queued instead of a frame so the worker can tell "clip finished" from "no frame yet".
+_SOURCE_ENDED = object()
 
+
+class StreamWorker:
+    """Runs one video source until it stops, fails or reaches the end.
+
+    Two daemon threads: ``_read_loop`` walks the source as fast as the decoder
+    allows and ``_run`` scores the freshest queued frame. When inference is
+    slower than the source, the queue drops the oldest unread frames, which
+    keeps the displayed clip moving instead of piling up a backlog.
+    """
+
+    QUEUE_DEPTH = 8
     MAX_PENDING = 240
     MAX_CONSECUTIVE_READ_FAILURES = 25  # webcams hiccup; tolerate short gaps before giving up
 
@@ -78,14 +95,16 @@ class StreamWorker:
         self.error: str | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._frames: queue.Queue = queue.Queue(maxsize=self.QUEUE_DEPTH)
+        self._source_error: str | None = None
         self._pending: list[FrameRecord] = []
         self._snapshot = Snapshot()
         self._running = False
         self._thread: threading.Thread | None = None
+        self._reader: threading.Thread | None = None
         self._fps = 0.0
-        self._frames = 0
+        self._frames_seen = 0
         self._loops = 0
-        self._read_failures = 0
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -93,17 +112,25 @@ class StreamWorker:
             return
         with self._lock:
             self._running = True
+        self._reader = threading.Thread(target=self._read_loop, name="crossing-reader", daemon=True)
+        self._reader.start()
         self._thread = threading.Thread(target=self._run, name="crossing-stream", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 5.0) -> None:
-        """Ask the worker to stop and wait for the current frame to finish."""
+        """Ask both threads to stop and wait for the current frame to finish."""
         self._stop.set()
         thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout)
+        reader = self._reader
+        if reader is not None and reader.is_alive():
+            reader.join(1.0)
         with self._lock:
             self._running = False
+        self._release_source()
+
+    def _release_source(self) -> None:
         if self.source is not None:
             try:
                 self.source.release()
@@ -125,31 +152,80 @@ class StreamWorker:
     def snapshot(self) -> Snapshot:
         with self._lock:
             latest = self._snapshot
-            return Snapshot(latest.jpeg, latest.record, self._fps, self._frames,
+            return Snapshot(latest.jpeg, latest.record, self._fps, self._frames_seen,
                             self.running)
+
+    # ------------------------------------------------------------------ reader
+    def _read_loop(self) -> None:
+        logger = get_logger("monitoring.stream_worker")
+        failures = 0
+        try:
+            while not self._stop.is_set():
+                ok, frame = self.source.read()
+                if not ok:
+                    failures += 1
+                    is_file = bool(getattr(self.source, "is_file", False))
+                    if is_file or failures >= self.MAX_CONSECUTIVE_READ_FAILURES:
+                        self._source_error = self.source.description
+                        self._signal_end(logger)
+                        break
+                    logger.info("transient read failure %d/%d (webcam)",
+                                failures, self.MAX_CONSECUTIVE_READ_FAILURES)
+                    time.sleep(0.05)
+                    continue
+                failures = 0
+                self._offer_frame(frame)
+        except Exception as exc:
+            self._source_error = f"Video capture failed: {type(exc).__name__}: {exc}"
+            logger.exception("video reader stopped")
+            self._signal_end(logger)
+
+    def _signal_end(self, logger) -> None:
+        """Tell the worker the source finished; retried because the queue may be full."""
+        while not self._stop.is_set():
+            try:
+                self._frames.put(_SOURCE_ENDED, timeout=0.25)
+                break
+            except queue.Full:
+                continue
+
+    def _offer_frame(self, frame) -> None:
+        """Hand the frame to the worker, dropping the oldest only when it truly cannot keep up.
+
+        The short wait lets the queue drain when the worker is merely a burst
+        behind, so a fast pipeline never loses frames; when the worker is
+        genuinely slower than the source the wait expires and the oldest frame
+        is dropped instead, which keeps the clip playing at its own pace.
+        """
+        try:
+            self._frames.put(frame, timeout=0.02)
+        except queue.Full:
+            try:
+                self._frames.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._frames.put_nowait(frame)
+            except queue.Full:  # pragma: no cover - another reader beat us to it
+                pass
 
     # ------------------------------------------------------------------ worker
     def _run(self) -> None:
         logger = get_logger("monitoring.stream_worker")
         try:
             while not self._stop.is_set():
-                ok, frame = self.source.read()
-                if not ok:
-                    self._read_failures += 1
-                    is_file = bool(getattr(self.source, "is_file", False))
-                    if is_file or self._read_failures >= self.MAX_CONSECUTIVE_READ_FAILURES:
-                        self.error = self.source.description
-                        logger.warning("worker stopping: %s", self.error)
-                        break
-                    logger.info("transient read failure %d/%d (webcam)",
-                                self._read_failures, self.MAX_CONSECUTIVE_READ_FAILURES)
-                    time.sleep(0.05)
+                try:
+                    item = self._frames.get(timeout=0.25)
+                except queue.Empty:
                     continue
-                self._read_failures = 0
+                if item is _SOURCE_ENDED:
+                    self.error = self._source_error or self.source.description
+                    logger.warning("worker stopping: %s", self.error)
+                    break
                 self._reset_on_loop()
                 approach, approach_source, sensor = self._approach()
                 result = self.processor.process(
-                    frame, self.zone, confidence=self.confidence, approach=approach,
+                    item, self.zone, confidence=self.confidence, approach=approach,
                     approach_source=approach_source, source_label=self.source_label,
                 )
                 self._publish(encode_frame(result.frame), FrameRecord(
@@ -160,12 +236,10 @@ class StreamWorker:
             self.error = f"Live pipeline stopped: {type(exc).__name__}: {exc}"
             logger.exception("live pipeline stopped")
         finally:
+            self._stop.set()  # the pipeline is over: the reader must not keep decoding
             with self._lock:
                 self._running = False
-            try:
-                self.source.release()
-            except Exception:
-                pass
+            self._release_source()
 
     def _reset_on_loop(self) -> None:
         """A looping clip restarts, so old track IDs and dwell times must not carry over."""
@@ -194,8 +268,8 @@ class StreamWorker:
                 instantaneous = 1.0 / max(1e-3, now - previous)
                 self._fps = (0.75 * self._fps + 0.25 * instantaneous if self._fps
                              else instantaneous)
-            self._frames += 1
-            self._snapshot = Snapshot(jpeg, record, self._fps, self._frames, True)
+            self._frames_seen += 1
+            self._snapshot = Snapshot(jpeg, record, self._fps, self._frames_seen, True)
             self._pending.append(record)
             if len(self._pending) > self.MAX_PENDING:
                 del self._pending[: len(self._pending) - self.MAX_PENDING]

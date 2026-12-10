@@ -15,6 +15,7 @@ class FakeSource:
         self.frames = frames
         self.reads = 0
         self.released = False
+        self.is_file = True  # behave like an uploaded clip: EOF finishes immediately
         self.description = "fake clip"
 
     def read(self):
@@ -149,7 +150,10 @@ def test_a_looping_clip_resets_track_ids_and_dwell():
     worker.start()
     run_until_finished(worker)
 
-    assert processor.tracker.resets == 2
+    # The worker notices a restarted clip on a processed frame after the restart;
+    # thread scheduling can collapse the two loop marks into one observation, so
+    # assert the range rather than an exact count.
+    assert 1 <= processor.tracker.resets <= 2
 
 
 def test_transient_webcam_failures_do_not_kill_the_pipeline():
@@ -158,6 +162,7 @@ def test_transient_webcam_failures_do_not_kill_the_pipeline():
 
         def __init__(self):
             super().__init__(frames=4)
+            self.is_file = False  # a webcam: failed reads are hiccups, not the end
             self.failed_reads = 0
 
         def read(self):
@@ -190,6 +195,26 @@ def test_repeated_failures_still_stop_the_worker_with_a_message():
 
     assert worker.error == "Camera unplugged."
     assert source.released is True
+
+
+def test_a_slow_inference_never_stalls_playback_of_a_fast_clip():
+    """The reader thread keeps the clip moving; a slow model samples the freshest frames."""
+    class SlowProcessor(FakeProcessor):
+        def process(self, frame, zone, **kwargs):
+            time.sleep(0.03)  # far slower than the reader feeds frames
+            return super().process(frame, zone, **kwargs)
+
+    source = FakeSource(frames=60)
+    processor = SlowProcessor()
+    worker = StreamWorker(source, processor, ZONE)
+    worker.start()
+    run_until_finished(worker, timeout=10.0)
+
+    assert worker.error == "End of video reached."
+    assert source.released is True
+    processed = len(processor.calls)
+    assert 0 < processed < 60  # frames were dropped instead of piling up a backlog
+    assert worker.snapshot().frames == processed
 
 
 def test_encode_frame_downscales_and_handles_empty_frames():

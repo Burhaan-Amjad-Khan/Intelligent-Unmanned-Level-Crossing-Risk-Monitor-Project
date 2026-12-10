@@ -39,17 +39,34 @@ def dwell_histogram(rows, bins: int = 14) -> None:
     st.plotly_chart(_style(figure, height=260), width="stretch")
 
 
+def _hourly_counts(frame: pd.DataFrame) -> pd.DataFrame:
+    """Hour-of-day x risk-level event counts, one row per (hour, risk) pair.
+
+    An hour can hold several risk levels, so the hour column is deliberately not
+    used as an index here: reindexing on it raised ``cannot reindex on an axis
+    with duplicate labels`` the first time a real database had a SAFE and a
+    HIGH RISK event within the same hour.
+    """
+    frame = frame.assign(
+        hour=frame["timestamp"].dt.strftime("%H:00"),
+    )
+    counts = frame.groupby(["hour", "risk_level"]).size().unstack(fill_value=0)
+    all_hours = [f"{hour:02d}:00" for hour in range(24)]
+    counts = counts.reindex(all_hours, fill_value=0)
+    for level in ("SAFE", "CAUTION", "HIGH RISK"):
+        if level not in counts.columns:
+            counts[level] = 0
+    counts = counts.reset_index()
+    return counts.melt(id_vars="hour", value_vars=["SAFE", "CAUTION", "HIGH RISK"],
+                       var_name="risk_level", value_name="events")
+
+
 def events_by_hour(rows) -> None:
     """When events happened, aggregated by hour of day."""
     if not rows:
         st.info("Hourly activity appears once events have been recorded.")
         return
-    frame = _frame(rows)
-    frame["hour"] = frame["timestamp"].dt.strftime("%H:00")
-    counts = (frame.groupby(["hour", "risk_level"]).size().reset_index(name="events"))
-    all_hours = [f"{hour:02d}:00" for hour in range(24)]
-    counts = (counts.set_index("hour").reindex(all_hours, fill_value=0)
-              .reset_index().rename(columns={"index": "hour"}))
+    counts = _hourly_counts(_frame(rows))
     figure = px.bar(
         counts, x="hour", y="events", color="risk_level", barmode="stack",
         title="Events by hour of day",
