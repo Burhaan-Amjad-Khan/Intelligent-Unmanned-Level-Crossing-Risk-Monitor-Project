@@ -161,6 +161,8 @@ ruff check .      # lint gate used by CI
 | --- | --- |
 | `'streamlit' is not recognised` | venv not active, or use `python -m streamlit run app.py` |
 | `pip install` fails on `torch` | use Python **3.11/3.12 64-bit**; check the disk space; retry — the CPU wheels are large |
+| `WinError 4551` / "Application Control policy has blocked this file" (torch DLLs) | **Windows Smart App Control** is blocking PyTorch. Fix: Windows Security → App & browser control → Smart App Control settings → **Off**, then restart the app — no reinstall needed. On a managed/office PC ask IT to allow-list the project folder. The demo scene still works either way. |
+| `torch can only be initialized once per process` | a follow-on message after the DLL block in the previous row; **v2.1.1+ reports the real cause instead** — `git pull` to update, then fix Smart App Control as above |
 | Port 8501 already in use | `streamlit run app.py --server.port 8502` |
 | First Start is slow | the YOLO weights download once; subsequent runs start instantly |
 | Uploaded video won't open | re-encode to H.264 MP4 (HandBrake preset “Fast 1080p30”) |

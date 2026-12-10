@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 APP_TITLE = "Intelligent Unmanned Level-Crossing Risk Monitor"
 APP_TAGLINE = "Camera-based risk awareness for unmanned railway level crossings"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 PROJECT_ID = "ISET_IP - 028"
 SAFETY_NOTICE = (
     "Educational computer-vision prototype. Not certified railway safety equipment and not "

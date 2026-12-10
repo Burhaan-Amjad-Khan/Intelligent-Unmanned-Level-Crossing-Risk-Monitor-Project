@@ -25,6 +25,18 @@ if errorlevel 1 (
     pip install -r requirements.txt
 )
 
+python -c "import torch" >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo [warn] PyTorch failed to import. The app will still open, but YOLO detection
+    echo        will be unavailable. If the error mentions WinError 4551 or "Application
+    echo        Control policy", Windows Smart App Control is blocking PyTorch's DLLs:
+    echo        Windows Security ^> App ^& browser control ^> Smart App Control settings
+    echo        ^> Off, then close this window and run run.bat again. The demo scene
+    echo        works either way.
+    echo.
+)
+
 echo [run] opening http://localhost:8501  ^(stop with Ctrl+C^)
 python -m streamlit run app.py
 pause

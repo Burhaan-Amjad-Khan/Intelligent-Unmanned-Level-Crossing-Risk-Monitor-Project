@@ -248,6 +248,35 @@ def _depth(y_norm: float) -> float:
     return (1.0 - float(y_norm)) * ROAD_DEPTH_M
 
 
+# Two triangles per face, twelve faces per box; vertices ordered bottom ring 0-3, top ring 4-7.
+_BOX_FACES = ((0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 4, 1), (1, 4, 5),
+              (1, 5, 2), (2, 5, 6), (2, 6, 3), (3, 6, 7), (3, 7, 0), (0, 7, 4))
+
+
+def _box_vertices(cx: float, cz: float, length: float, width: float, height: float):
+    """8 vertices of an axis-aligned box (base at y=0) centred at (cx, cz)."""
+    a, b = length / 2, width / 2
+    return [
+        (cx - a, 0.0, cz - b), (cx + a, 0.0, cz - b),
+        (cx + a, 0.0, cz + b), (cx - a, 0.0, cz + b),
+        (cx - a, height, cz - b), (cx + a, height, cz - b),
+        (cx + a, height, cz + b), (cx - a, height, cz + b),
+    ]
+
+
+def _append_box(x, y, z, i, j, k, verts) -> None:
+    """Append one box (8 vertices + 12 triangles) into merged trace arrays."""
+    offset = len(x)
+    for vx, vy, vz in verts:
+        x.append(vx)
+        y.append(vy)
+        z.append(vz)
+    for a, b, c in _BOX_FACES:
+        i.append(offset + a)
+        j.append(offset + b)
+        k.append(offset + c)
+
+
 def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
     """Interactive 3D schematic of the crossing: rails, danger-zone volume, road users.
 
@@ -286,6 +315,13 @@ def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
         line=dict(color="#2b3f5e", width=1), hoverinfo="skip", showlegend=False,
     ))
 
+    # Camera field-of-view wedge over the road ---------------------------------------
+    fig.add_trace(go.Mesh3d(
+        x=[0, -hw * 0.9, hw * 0.9], y=[0.04, 0.04, 0.04], z=[-0.7, d * 0.92, d * 0.92],
+        i=[0], j=[1], k=[2], color="#43d7ee", opacity=0.07,
+        hoverinfo="skip", showlegend=False, name="camera fov",
+    ))
+
     # Track: two rails on sleepers, crossing the road ------------------------------
     rail_depth = _depth(RAIL_IMAGE_Y)
     rail_a, rail_b = rail_depth + GAUGE_M / 2, rail_depth - GAUGE_M / 2
@@ -308,7 +344,7 @@ def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
         line=dict(color=C_SLEEPER, width=4), hoverinfo="skip", showlegend=False,
     ))
 
-    # Train approach beam ----------------------------------------------------------
+    # Train approach: ground beam + schematic silhouette ------------------------------
     if approach:
         fig.add_trace(go.Scatter3d(
             x=[-hw - 0.8, hw + 0.8], y=[0.5, 0.5], z=[rail_depth, rail_depth],
@@ -316,6 +352,25 @@ def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
             marker=dict(size=5, color=C_IN_ZONE, symbol="diamond"),
             text=["", "TRAIN INBOUND"], textposition="top center",
             textfont=dict(color=C_IN_ZONE, size=10, family="JetBrains Mono"),
+            hoverinfo="skip", showlegend=False,
+        ))
+        # Boxcar silhouette spanning the road. The feed carries on/off only, so the
+        # position is schematic by design — never a measured train distance.
+        bx, by, bz, bi, bj, bk = [], [], [], [], [], []
+        nose = -hw - 0.9
+        for index in range(3):
+            _append_box(bx, by, bz, bi, bj, bk,
+                        _box_vertices(nose + index * 3.0, rail_depth, 2.7, 2.3, 2.8))
+        _append_box(bx, by, bz, bi, bj, bk,
+                    _box_vertices(nose + 9.0, rail_depth, 2.2, 2.3, 3.2))
+        fig.add_trace(go.Mesh3d(
+            x=bx, y=by, z=bz, i=bi, j=bj, k=bk, color="#ff8a5b", opacity=0.82,
+            flatshading=True, hoverinfo="skip", showlegend=False, name="train",
+        ))
+        fig.add_trace(go.Scatter3d(
+            x=[nose + 3.5], y=[4.1], z=[rail_depth], mode="text",
+            text=["APPROACH FEED ACTIVE · schematic, not a measured distance"],
+            textfont=dict(color=C_IN_ZONE, size=9, family="JetBrains Mono"),
             hoverinfo="skip", showlegend=False,
         ))
 
@@ -351,9 +406,29 @@ def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
             x=vx, y=vy, z=vz, mode="lines", line=dict(color=colour, width=2),
             hoverinfo="skip", showlegend=False,
         ))
+        # Translucent wall panels along every zone edge.
+        wx, wy, wz, wi, wj, wk = [], [], [], [], [], []
+        for index in range(n):
+            ax, _, az = pts[index]
+            bxp, _, bzp = pts[(index + 1) % n]
+            offset = len(wx)
+            for corner in ((ax, 0.012, az), (bxp, 0.012, bzp),
+                           (bxp, WALL_HEIGHT_M, bzp), (ax, WALL_HEIGHT_M, az)):
+                wx.append(corner[0])
+                wy.append(corner[1])
+                wz.append(corner[2])
+            for a, b, c in ((0, 1, 2), (0, 2, 3)):
+                wi.append(offset + a)
+                wj.append(offset + b)
+                wk.append(offset + c)
+        fig.add_trace(go.Mesh3d(
+            x=wx, y=wy, z=wz, i=wi, j=wj, k=wk, color=colour, opacity=0.10,
+            hoverinfo="skip", showlegend=False, name="zone walls",
+        ))
 
-    # Road users ---------------------------------------------------------------------
+    # Road users: stems, glowing heads, motion trails and forecast rays ---------------
     stems, heads = [], []
+    trail_traces, ray_traces = [], []
     for obj in objects:
         ground = obj.get("ground")
         if not ground:
@@ -365,15 +440,48 @@ def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
         colour = (C_IN_ZONE if obj.get("in_zone")
                   else C_APPROACHING if obj.get("approaching") else C_CLEAR)
         eta = obj.get("eta")
+        dwell = float(obj.get("dwell") or 0.0)
         text = f"#{obj.get('track_id', '?')} {label}"
+        if obj.get("in_zone") and dwell:
+            text += f" · {dwell:.1f}s in zone"
         if obj.get("approaching") and not obj.get("in_zone") and eta is not None:
             text += f" · ETA {eta:.1f}s"
         stems.append((x, z, height, colour))
+        # Long dwell widens the glow — an operator sees "has been sitting there" at a glance.
         heads.append({
             "x": x, "y": height, "z": z, "text": text,
-            "size": max(6, min(13, 5 + 8 * float(obj.get("confidence", 0.5)))),
+            "size": max(7, min(16, 5 + 8 * float(obj.get("confidence", 0.5))
+                               + min(4.0, dwell))),
             "symbol": OBJECT_SYMBOL.get(label, "circle"), "colour": colour,
         })
+        trail = obj.get("trail") or []
+        if len(trail) >= 2:
+            tx, ty, tz = [], [], []
+            for px, py in trail:
+                tx.append(_lat(px))
+                ty.append(0.03)
+                tz.append(_depth(py))
+            trail_traces.append(go.Scatter3d(
+                x=tx, y=ty, z=tz, mode="lines", line=dict(color=colour, width=2),
+                customdata=[f"#{obj.get('track_id', '?')} {label}"] * len(tx),
+                hovertemplate="%{customdata} recent path<extra></extra>",
+                showlegend=False,
+            ))
+        entry = obj.get("entry_norm")
+        if obj.get("approaching") and entry and not obj.get("in_zone"):
+            ex, ez = _lat(float(entry[0])), _depth(float(entry[1]))
+            eta_text = f"ETA {eta:.1f}s" if eta is not None else "closing in"
+            ray_traces.append(go.Scatter3d(
+                x=[x, ex], y=[0.06, 0.06], z=[z, ez], mode="lines+text",
+                line=dict(color=C_APPROACHING, width=3, dash="dash"),
+                text=["", eta_text], textposition="middle center",
+                textfont=dict(color=C_APPROACHING, size=10, family="JetBrains Mono"),
+                hoverinfo="skip", showlegend=False,
+            ))
+    for trace in trail_traces:
+        fig.add_trace(trace)
+    for trace in ray_traces:
+        fig.add_trace(trace)
     if heads:
         stem_x, stem_y, stem_z, stem_c = [], [], [], []
         for x, z, height, colour in stems:
@@ -409,13 +517,16 @@ def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
     ))
 
     fig.update_layout(
-        height=430, margin=dict(l=0, r=0, t=8, b=0),
+        height=460, margin=dict(l=0, r=0, t=8, b=0),
         paper_bgcolor="rgba(0,0,0,0)",
+        # uirevision keeps the operator's orbit/zoom across data refreshes — without it
+        # every update reset the camera, which read as the scene "blinking".
+        uirevision="zone-twin-lock",
         font=dict(color="#93a5bc", size=10, family="Inter, sans-serif"),
         scene=dict(
             bgcolor="rgba(0,0,0,0)",
             xaxis=dict(visible=False, range=[-hw - 1, hw + 1]),
-            yaxis=dict(visible=False, range=[0, 4.2]),
+            yaxis=dict(visible=False, range=[0, 4.6]),
             zaxis=dict(visible=False, range=[-1.4, d + 1.4]),
             aspectmode="data",
             camera=dict(eye=dict(x=0.55, y=1.02, z=-1.05),

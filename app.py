@@ -33,7 +33,12 @@ from config.settings import (
     ZONE_PRESETS,
     is_cloud,
 )
-from dashboard.charts import approach_donut, dwell_histogram, events_by_hour
+from dashboard.charts import (
+    approach_donut,
+    dwell_histogram,
+    events_by_hour,
+    risk_landscape_3d,
+)
 from dashboard.components import (
     analytics,
     empty_stage,
@@ -674,13 +679,16 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             help="Downloads the annotated frame currently displayed.",
         )
 
-    @st.fragment(run_every=0.8 if st.session_state.running else None, key="awareness-view")
+    @st.fragment(run_every=1.2 if st.session_state.running else None, key="awareness-view")
     def awareness_view():
         st.markdown(
             '<div class="section-label">Zone digital twin · interactive 3D situational '
             "awareness</div>", unsafe_allow_html=True)
         twin_cols = st.columns([1.5, 1], gap="medium")
         with twin_cols[0]:
+            st.caption("Drag to orbit, scroll to zoom — your view stays put across refreshes. "
+                       "Glowing trails show recent motion; dashed amber rays forecast who is "
+                       "closing in, with the time-to-zone-entry.")
             zone_3d_scene(zone, st.session_state.objects,
                           bool(st.session_state.get("approach_flag")))
         with twin_cols[1]:
@@ -774,6 +782,7 @@ def render_history():
     with trend[1]:
         approach_donut(filtered)
     dwell_histogram(filtered)
+    risk_landscape_3d(filtered)
 
 
 def render_about():

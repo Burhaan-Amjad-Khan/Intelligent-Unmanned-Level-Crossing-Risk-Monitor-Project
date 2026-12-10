@@ -19,6 +19,16 @@ OBJECTS = [
      "dwell": 0.0, "approaching": True, "eta": 3.2, "ground": (0.30, 0.75)},
 ]
 
+ADVANCED_OBJECTS = [
+    {"track_id": 1, "label": "car", "confidence": 0.8, "in_zone": False,
+     "dwell": 0.0, "approaching": True, "eta": 2.5, "ground": (0.40, 0.70),
+     "trail": [(0.30, 0.80), (0.35, 0.75), (0.40, 0.70)],
+     "entry_norm": (0.50, 0.55)},
+    {"track_id": 2, "label": "person", "confidence": 0.7, "in_zone": True,
+     "dwell": 6.5, "approaching": False, "eta": None, "ground": (0.60, 0.65),
+     "trail": [(0.55, 0.60), (0.60, 0.65)], "entry_norm": None},
+]
+
 
 def test_coordinate_mapping_spans_the_road():
     assert _lat(0.5) == pytest.approx(0.0)
@@ -60,3 +70,32 @@ def test_pipeline_flow_lists_every_stage():
     for stage in ("Frame in", "YOLO11n detect", "IoU tracker", "Zone test",
                   "Trajectory ETA", "Risk engine", "Outputs"):
         assert stage in html
+
+
+def test_zone_scene_locks_the_camera_across_refreshes():
+    figure = zone_scene_figure(ZONE, (), approach=False)
+    assert figure.layout.uirevision == "zone-twin-lock"
+
+
+def test_zone_scene_draws_trails_forecast_rays_and_zone_walls():
+    figure = zone_scene_figure(ZONE, ADVANCED_OBJECTS, approach=False)
+    texts = " ".join(str(t.text) for t in figure.data if getattr(t, "text", None))
+    assert "in zone" in texts                      # dwell label on the zone occupant
+    mesh_names = [t.name for t in figure.data if isinstance(t, go.Mesh3d)]
+    assert "zone walls" in mesh_names and "camera fov" in mesh_names
+    # Trail polyline: one hoverable path trace per tracked object.
+    trails = [t for t in figure.data if t.type == "scatter3d"
+              and t.hovertemplate and "recent path" in str(t.hovertemplate)]
+    assert len(trails) == 2, "expected one motion trail per road user"
+    # Dashed forecast ray with an ETA annotation.
+    dashes = [t for t in figure.data if t.type == "scatter3d"
+              and t.line is not None and t.line.dash == "dash"]
+    assert dashes and any("ETA 2.5s" in str(t.text) for t in dashes)
+
+
+def test_train_silhouette_is_drawn_when_the_feed_is_active():
+    figure = zone_scene_figure(ZONE, (), approach=True)
+    meshes = [t for t in figure.data if isinstance(t, go.Mesh3d)]
+    assert any(t.name == "train" for t in meshes)
+    texts = " ".join(str(t.text) for t in figure.data if getattr(t, "text", None))
+    assert "schematic" in texts  # honest labelling: feed carries on/off, not distance

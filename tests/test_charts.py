@@ -4,7 +4,7 @@ Regression: a database hour containing two different risk levels used to crash
 the history page with ``cannot reindex on an axis with duplicate labels``.
 """
 
-from dashboard.charts import _frame, _hourly_counts, events_by_hour
+from dashboard.charts import _frame, _hourly_counts, events_by_hour, risk_landscape_3d
 
 
 def _rows():
@@ -35,3 +35,8 @@ def test_all_24_hours_are_present_and_event_totals_are_preserved():
 def test_events_by_hour_draws_without_raising():
     events_by_hour(_rows())  # bare Streamlit mode renders these calls as no-ops
     events_by_hour([])  # an empty history shows the info message instead
+
+
+def test_risk_landscape_3d_draws_with_real_and_empty_histories():
+    risk_landscape_3d(_rows())  # 24x3 surface, mixed risk levels in one hour
+    risk_landscape_3d([])  # empty history shows the info message instead

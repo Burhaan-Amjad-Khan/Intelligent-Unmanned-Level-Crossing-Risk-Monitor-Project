@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from dashboard.components import _style
 
 APPROACH_COLOURS = {"with approach": "#f2556d", "camera-only": "#5aa2f0"}
+RISK_LANES = ("SAFE", "CAUTION", "HIGH RISK")
+LANE_COLOURS = ["#3ecf8e", "#f2b544", "#f2556d"]
 
 
 def _frame(rows) -> pd.DataFrame:
@@ -75,6 +78,57 @@ def events_by_hour(rows) -> None:
         category_orders={"risk_level": ["SAFE", "CAUTION", "HIGH RISK"]},
     )
     st.plotly_chart(_style(figure, height=300), width="stretch")
+
+
+def risk_landscape_3d(rows) -> None:
+    """3D risk landscape: event counts per hour of day and risk level as a surface.
+
+    The three risk lanes run back-to-front (SAFE nearest, HIGH RISK furthest), so
+    ridges in the surface are instantly visible: a spike at hour h shows when the
+    crossing was most dangerous.
+    """
+    if not rows:
+        st.info("The risk landscape appears once events have been recorded.")
+        return
+    frame = _frame(rows)
+    counts = _hourly_counts(frame)
+    z = [[0.0] * 24 for _ in RISK_LANES]
+    for lane_index, lane in enumerate(RISK_LANES):
+        lane_rows = counts[counts["risk_level"] == lane]
+        for record in lane_rows.itertuples():
+            hour = int(str(record.hour).split(":")[0])
+            z[lane_index][hour] = float(record.events)
+    peak = max(max(row) for row in z)
+    hours = list(range(24))
+    lanes = list(range(len(RISK_LANES)))
+    figure = go.Figure(go.Surface(
+        x=hours, y=lanes, z=z,
+        colorscale=[[0.0, "#0e2a3f"], [0.55, "#2f7fa8"], [0.85, "#ffb64d"], [1.0, "#ff5470"]],
+        showscale=False, opacity=0.94,
+        hovertemplate="Hour %{x:02d}:00 · %{customdata}<br>%{z} events<extra></extra>",
+        customdata=[[RISK_LANES[y] for _ in hours] for y in lanes],
+        lighting=dict(ambient=0.6, diffuse=0.7, roughness=0.6),
+    ))
+    figure.update_layout(
+        title="Risk landscape — events per hour and risk level (3D)",
+        height=430, margin=dict(l=0, r=0, t=34, b=0),
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#93a5bc", size=10, family="Inter, sans-serif"),
+        uirevision="risk-landscape-lock",
+        scene=dict(
+            bgcolor="rgba(0,0,0,0)",
+            xaxis=dict(title="Hour", tickvals=list(range(0, 24, 4)),
+                       ticktext=[f"{hour:02d}" for hour in range(0, 24, 4)],
+                       gridcolor="#1d2a3c", zerolinecolor="#1d2a3c"),
+            yaxis=dict(title="Risk level", tickvals=lanes, ticktext=RISK_LANES,
+                       gridcolor="#1d2a3c", zerolinecolor="#1d2a3c"),
+            zaxis=dict(title="Events", gridcolor="#1d2a3c", zerolinecolor="#1d2a3c"),
+            camera=dict(eye=dict(x=1.5, y=-1.6, z=0.9)),
+        ),
+    )
+    if peak <= 0:
+        st.caption("Events exist but none carry a recognized risk level yet.")
+    st.plotly_chart(_style(figure, height=430), width="stretch")
 
 
 def approach_donut(rows) -> None:
