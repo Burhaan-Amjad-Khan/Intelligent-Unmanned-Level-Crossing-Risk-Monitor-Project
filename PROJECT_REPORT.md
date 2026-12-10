@@ -1,9 +1,10 @@
 # Project Report — Intelligent Unmanned Level-Crossing Risk Monitor
 
-**Project ID:** ISET_IP - 028
+**Project ID:** ISET_IP - 028 · **Version:** 2.0.0
 **Type:** Academic prototype · camera-based risk awareness
-**Stack:** Python, Streamlit, OpenCV, Ultralytics YOLO, NumPy, Plotly, SQLite, PySerial, Pytest
-**Hardware:** Arduino Uno + HC-SR04 + piezo buzzer + LED + SG90 model barrier (table-top only)
+**Stack:** Python, Streamlit, OpenCV, Ultralytics YOLO, NumPy, Plotly, ReportLab, SQLite, PySerial, Pytest
+**Hardware (optional):** Arduino Uno + HC-SR04 + piezo buzzer + LED + SG90 model barrier (table-top only)
+**Quality gates:** Pytest suite (106 tests), Ruff lint, GitHub Actions CI on Python 3.11 & 3.12
 
 > This prototype is not certified railway safety equipment and has no connection to barriers,
 > signals, trackside sensors or train movements. It must never be used to operate railway
@@ -25,14 +26,17 @@ a tested analysis pipeline, not a claim of operational readiness.
 3. Let the operator define the crossing danger zone as a polygon.
 4. Track road users across frames and measure how long they stay inside the zone.
 5. Explain a SAFE / CAUTION / HIGH RISK assessment with explicit contributing factors.
-6. Show annotated video, visual alerts and an optional muteable sound alert.
-7. Record events with timestamps in SQLite and present history and analytics.
-8. Handle unavailable cameras, missing model files and invalid input gracefully.
+6. Forecast which road users are *moving towards* the zone and show a time-to-entry estimate.
+7. Show annotated video, visual alerts and an optional muteable sound alert.
+8. Record events with timestamps in SQLite and present history, analytics and exportable reports.
+9. Handle unavailable cameras, missing model files and invalid input gracefully.
 
 ## 3. Methodology
 
 **Pipeline.** Frame → YOLO detection (supported classes only) → greedy IoU association → ground-point
-polygon test → dwell timing → rule-based risk assessment → annotation → event logging.
+polygon test → dwell timing → trajectory projection → rule-based risk assessment → annotation →
+event logging. Capture and inference run on a background worker thread; the UI only reads an
+immutable snapshot, so a slow frame never freezes the page.
 
 **Detection.** Ultralytics `yolo11n` (nano) is used for CPU-friendly inference. Only six road-user
 classes plus the reserved `train` label are kept. No detection is ever fabricated: demo detections
@@ -43,7 +47,18 @@ frame resolution. Membership uses the bottom-centre of the bounding box — the 
 touches the road — rather than the box centre, which behaves better for tall objects near the camera.
 
 **Tracking.** Same-class boxes are associated by intersection-over-union with a 0.3 threshold and a
-1.5 s maximum age. Tracks carry the zone entry time so dwell time is exact per object.
+1.5 s maximum age. Tracks carry the zone entry time so dwell time is exact per object, and each
+track keeps a ring buffer of its last 12 ground-point samples for motion estimation.
+
+**Trajectory prediction.** For every track outside the zone, a least-squares velocity is fitted to
+the recent ground-point history. If the object is effectively stationary or drifting
+(< 1.5 % of frame height per second) the prediction is dropped; stale tracks (not seen for over a
+second) have their velocity exponentially decayed. The fitted path is then projected in 0.2 s steps
+over a 5 s horizon, and the earliest projected crossing of the zone polygon becomes the object's
+ETA. Approaching objects get an amber arrow and ETA label on the annotated frame, a dedicated
+column in the object table, and contribute 25 points (plus 5 per extra object, up to four) to the
+risk score — so a vehicle closing on the crossing is flagged before it enters, which plain
+occupancy logic cannot do.
 
 **Risk rules.** Weights are additive and capped at 100:
 
@@ -53,7 +68,9 @@ touches the road — rather than the box centre, which behaves better for tall o
 | Road users inside the zone | 45 + 5 per extra user (max +10) |
 | Occupancy 4–9 s / 10–19 s / 20 s+ | +5 / +15 / +30 |
 | Vulnerable road user involved | +5 |
+| Road users moving towards the zone | 25 + 5 per extra (max 4 objects) |
 | Approach and occupancy together | +10 |
+| Approach while traffic closes on the zone | +5 |
 
 SAFE = 0–24, CAUTION = 25–74, HIGH RISK = 75–100. The score ranks attention; it is not a probability.
 
@@ -79,24 +96,37 @@ detection.
   KPI grid, object table, styled navigation) rather than default Streamlit styling.
 - Live video sources: webcam, uploaded clip (paced to the clip's FPS by frame skipping, loops) and
   the generated demo scene, all through one tested pipeline.
-- Optional Arduino approach-sensor node with two-way serial protocol and mirrored buzzer/LED/barrier.
-- Editable danger zone with presets, normalized input, validation and live preview.
-- Annotated frames with boxes, IDs, class, confidence, dwell time, zone polygon and status banner.
-- SAFE / CAUTION / HIGH RISK card with score bar and factor list.
-- SQLite events (risk states and ZONE_ENTRY / ZONE_EXIT transitions) with filters, CSV export and
-  Plotly charts (risk distribution, score timeline, object classes).
+- Time-to-zone forecasting with ETA arrows, an approaching KPI tile and object-table column.
+- Danger-zone editing three ways: presets, normalized typed points, and an interactive
+  click-to-pick editor on a reference frame (with graceful fallback when the picker package is not
+  installed).
+- Annotated frames with boxes, IDs, class, confidence, dwell time, zone polygon, ETA arrows and a
+  status banner; one-click annotated-frame (JPG) download.
+- SAFE / CAUTION / HIGH RISK card with score gauge and factor list.
+- SQLite events (risk states and ZONE_ENTRY / ZONE_EXIT transitions) with risk, source and
+  approach-input filters, free-text search, CSV export, a generated PDF event report (ReportLab) and
+  Plotly analytics: risk distribution, score timeline, object classes, events-by-hour, dwell-time
+  histogram and the with/without-approach split.
 - Rate-limited sound alert (Windows system beep, browser tone elsewhere) and a mute control.
+- Rotating file logging (`data/logs/app.log`) for the pipeline, database and hardware layers.
 - Respectful error handling for missing model, missing/invalid video, unsupported codecs, invalid
-  polygons and unavailable webcams.
+  polygons and unavailable webcams; the pipeline tolerates transient webcam read failures instead
+  of dying on the first dropped frame.
 
 ## 5. Results
 
-Environment: Python 3.12.3, Streamlit 1.67, OpenCV 5.1, PyTorch 2.15 (CPU), Ultralytics 8.4,
-NumPy 2.5, pandas 3.1, Plotly 6.9.
+Environment: Python 3.12, Streamlit 1.68, OpenCV 5.1, PyTorch 2.15 (CPU), Ultralytics 8.4,
+NumPy 2.1, pandas 2.2, Plotly 6.5, Ruff 0.17.
 
-- **Automated tests:** `pytest -q` → **79 passed** (risk engine 9, zone 12, tracking 6, pipeline 7,
-  demo feed 7, camera 6, background pipeline 6, hardware 9, database 9, error paths 5, app smoke 3).
-  No failures, no skips.
+- **Automated tests:** `pytest -q` → **106 passed** (risk engine 15, trajectory & prediction 11,
+  zone 12, tracking 6, pipeline 9, demo feed 7, camera 6, background pipeline 8, hardware 9,
+  database 9, alarm 4, PDF report 3, error paths 5, app smoke 3). No failures, no skips.
+- **Lint:** `ruff check .` → clean (E/F/W/I/UP/B rules; configured in `pyproject.toml`).
+- **Continuous integration:** GitHub Actions workflow runs Ruff + the full Pytest suite on Python
+  3.11 and 3.12 for every push to `main` and every pull request.
+- **Headless boot check:** `streamlit run app.py --server.headless true` serves HTTP 200 with zero
+  errors in the boot log; all three pages also render without exceptions in the Streamlit AppTest
+  smoke tests.
 - **Real YOLO inference:** `yolo11n` on CPU at 640 px takes about **90 ms per frame (~11 fps)** after
   a 2 s warm-up. On Ultralytics' `bus.jpg` it detected the bus at 0.94 confidence and four persons;
   the same detections flowed through tracking, the zone test and the risk engine (CAUTION 60/100)
@@ -113,9 +143,14 @@ NumPy 2.5, pandas 3.1, Plotly 6.9.
 - **Responsiveness fix:** Start and Stop were rebuilt on every refresh tick, so clicks landed on
   detached elements. Moving the controls outside the refreshing panel and the pipeline off the UI
   thread removed both the frozen page and the unclickable buttons.
+- **Prediction behaviour (verified in tests):** a track moving 60 px/s reaches a 320 px-distant zone
+  boundary with ETA ≈ 0.73 s ± 0.25; moving away, drifting slowly, already inside, or beyond the
+  horizon yields no prediction; a track unseen for 8 s decays below the speed floor and stops
+  predicting. A fast mover outside the zone lifts the frame to CAUTION (25/100) with an explicit
+  factor and ETA text; a stationary object outside the zone leaves the frame SAFE.
 - **Scenario coverage verified:** HIGH RISK is reached by the blocked-crossing scenario (score 95–100)
-  and by the escape manoeuvre in the recovery scenario; CAUTION by single occupancy and by approach
-  with a clear crossing; SAFE by empty scenes.
+  and by the escape manoeuvre in the recovery scenario; CAUTION by single occupancy, by approach
+  with a clear crossing and by closing traffic on a clear zone; SAFE by empty scenes.
 - **Hardware protocol:** verified against a fake serial device in the test suite (parsing, malformed
   lines, stale readings, alert commands, disconnect). Not verified against a physical Arduino here.
 - **Not verified here:** real webcam capture, a physical Arduino node, and audio output, because this
@@ -126,7 +161,10 @@ NumPy 2.5, pandas 3.1, Plotly 6.9.
 
 - One camera, one view; occlusion, night, rain, dust and distance reduce detection quality.
 - General-purpose YOLO weights are not validated for railway operating environments.
-- Lightweight IoU tracking without re-identification; IDs can change after long occlusions.
+- Lightweight IoU tracking without re-identification; IDs can change after long occlusions, and
+  constant-velocity projection is a linear approximation of real motion.
+- The ETA is measured in image space (pixels/second); without camera calibration it is not a metric
+  time-to-collision and the projection window deliberately caps at 5 s.
 - Train approach exists only as an explicitly labelled simulated input; no real train data is used.
 - The risk score is a documented prioritisation rule, not a calibrated probability.
 - The hardware node is a hobby proximity sensor on a table-top model: no speed, direction or
@@ -142,9 +180,12 @@ long-term trend reporting, and independent functional-safety assessment before a
 
 ## 8. Conclusion
 
-The prototype demonstrates the complete loop from video input to explained risk state, with clear
-separation between real detections and simulated scenarios. It is suitable for academic
-demonstration and as a base for further computer-vision work, not for operational use.
+The prototype demonstrates the complete loop from video input to explained risk state, now extended
+with forward-looking motion awareness: the monitor reasons not only about who is inside the danger
+zone but also about who is about to enter it, with every factor stated on screen. Clear separation
+between real detections and simulated scenarios, a 106-test suite, lint and CI keep the project
+verifiable. It is suitable for academic demonstration and as a base for further computer-vision
+work, not for operational use.
 
 ## References
 
