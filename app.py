@@ -876,7 +876,6 @@ else:
 bar_col, clock_col = st.columns([4.15, 1.45], vertical_alignment="center", gap="small")
 with bar_col:
     topbar([
-        (f"v{APP_VERSION}", "info"),
         ("hosted runtime" if cloud else "local runtime", "warn" if cloud else "info"),
         model_chip,
         ("sensor connected" if link.connected else "sensor idle", "ok" if link.connected else ""),

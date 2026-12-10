@@ -110,6 +110,21 @@ visual aid, not a metric time-to-collision.
 - 4 GB RAM minimum; no GPU required (CPU inference uses the nano model)
 - Internet access on first live run to download `yolo11n.pt` (the demo scene needs no download)
 
+## Quick start
+
+The short version:
+
+```bash
+python -m venv .venv && .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app.py                            # opens http://localhost:8501
+```
+
+Even shorter: run `bash run.sh` (macOS/Linux) or double-click `run.bat` (Windows).
+The **complete step-by-step localhost guide** — including the 2-minute tour, video
+upload tips, the Arduino sensor option, data locations and a troubleshooting table —
+lives in [LOCAL_SETUP.md](LOCAL_SETUP.md).
+
 ## Windows setup
 
 ```bat

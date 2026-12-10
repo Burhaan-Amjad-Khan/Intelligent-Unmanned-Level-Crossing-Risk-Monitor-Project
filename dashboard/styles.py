@@ -72,7 +72,8 @@ a{color:var(--cyan);}
 .mb-title em{font-style:normal;color:var(--accent);}
 .mb-meta{font:9.5px var(--mono);color:var(--faint);letter-spacing:.16em;
   text-transform:uppercase;margin-top:2px;}
-.mb-right{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end;}
+.mb-right{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end;
+  flex:0 1 auto;min-width:0;}
 
 .clock{
   display:inline-flex;align-items:baseline;gap:10px;padding:6px 11px;border-radius:9px;
