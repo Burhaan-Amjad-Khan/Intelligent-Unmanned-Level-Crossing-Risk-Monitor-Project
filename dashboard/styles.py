@@ -115,7 +115,7 @@ a{color:var(--accent);}
 /* ---------------------------------------------------------------- objects */
 .obj-list{margin-top:2px;}
 .obj-row{
-  display:grid;grid-template-columns:34px 1fr 46px 52px 48px;gap:6px;align-items:center;
+  display:grid;grid-template-columns:34px 1fr 44px 42px 44px 46px;gap:6px;align-items:center;
   padding:6px 0;border-bottom:1px solid var(--line-soft);font-size:11.5px;color:var(--muted);
 }
 .obj-row.head{
@@ -125,6 +125,7 @@ a{color:var(--accent);}
 .obj-row.inside{color:var(--text);}
 .obj-id{font-family:var(--mono);color:var(--faint);font-size:10.5px;}
 .obj-row.inside .obj-id{color:var(--high);}
+.obj-eta{font-family:var(--mono);font-size:10.5px;color:#e8a13f;}
 .tag{font:9px var(--mono);letter-spacing:.05em;padding:2px 0;border-radius:4px;text-align:center;
   text-transform:uppercase;border:1px solid transparent;}
 .tag.in{background:rgba(242,85,109,.12);color:var(--high);border-color:rgba(242,85,109,.28);}

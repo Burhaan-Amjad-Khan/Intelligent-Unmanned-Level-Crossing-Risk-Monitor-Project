@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
 from config.settings import database_path
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -33,6 +37,8 @@ VALID_EVENTS = ("RISK", "ZONE_ENTRY", "ZONE_EXIT")
 class DatabaseManager:
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path is not None else database_path()
+        self._ready = False
+        self._init_lock = threading.Lock()
 
     @contextmanager
     def _connection(self):
@@ -45,9 +51,17 @@ class DatabaseManager:
             connection.close()
 
     def initialize(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connection() as connection:
-            connection.executescript(SCHEMA)
+        """Create the schema once per process; later calls are no-ops."""
+        if self._ready:
+            return
+        with self._init_lock:
+            if self._ready:
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self._connection() as connection:
+                connection.executescript(SCHEMA)
+            self._ready = True
+            logger.info("event store ready at %s", self.path)
 
     def add_event(self, assessment, *, event_type: str = "RISK", source: str = "LIVE CAMERA",
                   objects=(), approach: bool = False, detail: str = "",

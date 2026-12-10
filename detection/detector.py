@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List
 
 import cv2
 import numpy as np
@@ -60,7 +59,7 @@ class YOLODetector:
         except Exception:
             pass  # a failed warm-up must not disable a model that loaded fine
 
-    def detect(self, frame: np.ndarray | None, confidence: float = 0.35) -> List[Detection]:
+    def detect(self, frame: np.ndarray | None, confidence: float = 0.35) -> list[Detection]:
         if frame is None or getattr(frame, "size", 0) == 0:
             self.error = "Empty frame received from the video source."
             return []

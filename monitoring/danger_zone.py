@@ -24,7 +24,7 @@ def polygon(zone, width: int, height: int) -> np.ndarray:
 
 def area(points) -> float:
     total = 0.0
-    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]):
+    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1], strict=True):
         total += x1 * y2 - x2 * y1
     return abs(total) / 2.0
 

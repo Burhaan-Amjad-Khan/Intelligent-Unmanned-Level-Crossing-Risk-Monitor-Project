@@ -11,6 +11,8 @@ from io import BytesIO
 
 
 class Alarm:
+    MAX_TRACKED_KEYS = 32  # keys change with the objects in frame; cap the dict
+
     def __init__(self):
         self.muted = False
         self.error: str | None = None
@@ -24,6 +26,10 @@ class Alarm:
         if now - self._last.get(key, -cooldown * 2) < cooldown:
             return None
         self._last[key] = now
+        if len(self._last) > self.MAX_TRACKED_KEYS:
+            oldest = sorted(self._last, key=self._last.get)[: len(self._last) - self.MAX_TRACKED_KEYS]
+            for stale in oldest:
+                self._last.pop(stale, None)
         return "system" if self._beep_system() else "web"
 
     def _beep_system(self) -> bool:

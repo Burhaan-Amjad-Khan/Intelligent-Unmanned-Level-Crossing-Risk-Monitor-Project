@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import tempfile
 import time
 import uuid
 from pathlib import Path
 
-import base64
-
+import cv2
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -17,6 +18,7 @@ from alerts.alarm import Alarm, tone_wav
 from config.settings import (
     ALERT_COOLDOWN_SECONDS,
     APP_TITLE,
+    APP_VERSION,
     CONFIDENCE_DEFAULT,
     CONFIDENCE_RANGE,
     DEFAULT_ZONE,
@@ -24,11 +26,13 @@ from config.settings import (
     FRAME_INTERVAL_SECONDS,
     HISTORY_LIMIT,
     MODEL_NAME,
+    PREDICTION_HORIZON_SECONDS,
     PROJECT_ID,
     SAFETY_NOTICE,
     ZONE_PRESETS,
     is_cloud,
 )
+from dashboard.charts import approach_donut, dwell_histogram, events_by_hour
 from dashboard.components import (
     analytics,
     empty_stage,
@@ -52,6 +56,7 @@ from monitoring.stream_worker import StreamWorker, encode_frame
 from monitoring.video_processor import VideoProcessor
 from risk_engine.risk_calculator import RiskCalculator
 from simulation.demo_feed import SCENARIOS, DemoFeed
+from tools.event_report import build_event_report
 
 st.set_page_config(page_title=APP_TITLE, page_icon="🚦", layout="wide",
                    initial_sidebar_state="expanded")
@@ -102,9 +107,25 @@ state.setdefault("sensor", None)
 state.setdefault("fps", 0.0)
 state.setdefault("last_tick", None)
 state.setdefault("session_events", 0)
+state.setdefault("custom_zone", None)
+state.setdefault("picked_points", [])
 
 cloud = is_cloud()
 mode_options = ["Demo scene (simulated)"] + ([] if cloud else ["Webcam"]) + ["Video file"]
+
+
+@st.cache_data(show_spinner=False)
+def _picker_canvas(scenario_name: str | None, width: int) -> np.ndarray:
+    """Reference frame for the interactive zone picker (cached; cheap to reuse)."""
+    if scenario_name:
+        scenario = SCENARIOS[scenario_name]
+        feed = DemoFeed(scenario_name)
+        frame = feed.frame_at(scenario.duration * 0.45).frame
+    else:
+        frame = DemoFeed(list(SCENARIOS)[0]).frame_at(6.0).frame
+    scale = width / frame.shape[1]
+    return cv2.resize(frame, (width, max(1, int(frame.shape[0] * scale))),
+                      interpolation=cv2.INTER_AREA)
 
 
 # --------------------------------------------------------------------------- sidebar
@@ -144,7 +165,9 @@ with st.sidebar:
             st.caption(detector.error)
 
     st.markdown('<div class="side-label">Danger zone</div>', unsafe_allow_html=True)
-    preset_name = st.selectbox("Zone preset", list(ZONE_PRESETS))
+    preset_name = st.selectbox("Zone preset", list(ZONE_PRESETS),
+                               key="zone_preset", on_change=lambda: state.update(
+                                   custom_zone=None, picked_points=[]))
     preset_text = "; ".join(f"{x:.2f},{y:.2f}" for x, y in ZONE_PRESETS[preset_name])
     zone_text = st.text_area(
         "Polygon points (x,y; …)",
@@ -153,11 +176,64 @@ with st.sidebar:
         key=f"zone_{preset_name.replace(' ', '_')}",
         help="Normalized frame coordinates from 0 to 1, three or more points.",
     )
-    try:
-        zone = parse_zone(zone_text)
-        zone_error = None
-    except ValueError as exc:
-        zone, zone_error = list(DEFAULT_ZONE), str(exc)
+
+    # ---- interactive zone picker: click points on a reference frame ----------------
+    with st.expander("Pick points by clicking"):
+        try:
+            from streamlit_image_coordinates import streamlit_image_coordinates
+        except Exception:
+            streamlit_image_coordinates = None
+        if streamlit_image_coordinates is None:
+            st.caption("Optional: `pip install streamlit-image-coordinates` enables "
+                       "click-to-draw zone editing.")
+        else:
+            picker_width = 520
+            canvas = _picker_canvas(scenario_name if mode.startswith("Demo") else None,
+                                    picker_width)
+            canvas_h, canvas_w = canvas.shape[:2]
+            click = streamlit_image_coordinates(canvas, width=picker_width,
+                                                key=f"zone_pick_{len(state.picked_points)}")
+            if click and isinstance(click, dict) and "x" in click:
+                x_norm = min(1.0, max(0.0, click["x"] / canvas_w))
+                y_norm = min(1.0, max(0.0, click["y"] / canvas_h))
+                state.picked_points.append((round(x_norm, 4), round(y_norm, 4)))
+                st.rerun()
+            if state.picked_points:
+                listing = " ".join(f"({x:.2f},{y:.2f})" for x, y in state.picked_points)
+                st.caption(f"Picked {len(state.picked_points)} point(s): {listing}")
+                buttons = st.columns(3)
+                if buttons[0].button("Undo last", width="stretch"):
+                    state.picked_points.pop()
+                    st.rerun()
+                if buttons[1].button("Clear", width="stretch"):
+                    state.picked_points = []
+                    st.rerun()
+                if buttons[2].button("Apply zone", type="primary", width="stretch",
+                                     disabled=len(state.picked_points) < 3):
+                    state.custom_zone = list(state.picked_points)
+                    st.toast("Custom danger zone applied.", icon="✅")
+                    st.rerun()
+            else:
+                st.caption("Click on the frame to add zone corners. Three or more points, "
+                           "then press Apply. Order them around the crossing.")
+
+    zone, zone_error = None, None
+    if state.custom_zone:
+        try:
+            zone = parse_zone("; ".join(f"{x},{y}" for x, y in state.custom_zone))
+            st.caption("Custom picked zone is active — change the preset or reset below "
+                       "to use typed points.")
+            if st.button("Reset to preset zone", width="stretch"):
+                state.custom_zone = None
+                state.picked_points = []
+                st.rerun()
+        except ValueError as exc:
+            zone_error = str(exc)
+    if zone is None:
+        try:
+            zone = parse_zone(zone_text)
+        except ValueError as exc:
+            zone, zone_error = list(DEFAULT_ZONE), str(exc)
     st.image(zone_preview(zone), channels="BGR", width=252, caption="Danger zone preview")
     if zone_error:
         st.error(zone_error)
@@ -229,7 +305,9 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
          "warn" if demo else ("ok" if detector.ready else "warn")),
         ("Approach sensor", "connected" if link.connected else "not connected",
          "ok" if link.connected else ""),
-        ("Danger zone", f"{len(zone)} points", "ok" if not zone_error else "bad"),
+        ("Danger zone", f"{len(zone)} points" + (" · picked" if state.custom_zone else ""),
+         "ok" if not zone_error else "bad"),
+        ("Motion forecast", f"{PREDICTION_HORIZON_SECONDS:.0f}s horizon", "info"),
     ])
 
     def stop_monitor(reset_stats: bool = True):
@@ -491,7 +569,8 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
     if db_error:
         st.error(db_error)
 
-    @st.fragment(run_every=FRAME_INTERVAL_SECONDS, key="live-view")
+    @st.fragment(run_every=FRAME_INTERVAL_SECONDS if st.session_state.running else None,
+                 key="live-view")
     def live_view():
         if st.session_state.running and not demo:
             pull_worker_frames()
@@ -524,6 +603,12 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
                 note = (caption_text() if st.session_state.running
                         else "Stopped · last processed frame retained")
                 st.markdown(f'<div class="stage-note">{note}</div>', unsafe_allow_html=True)
+                stamp = time.strftime("%Y%m%d_%H%M%S")
+                st.download_button(
+                    "Save frame (JPG)", st.session_state.last_frame,
+                    file_name=f"crossing_frame_{stamp}.jpg", mime="image/jpeg",
+                    help="Downloads the annotated frame currently displayed.",
+                )
             else:
                 title, message = empty_message()
                 empty_stage(title, message)
@@ -531,13 +616,15 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             risk_panel(st.session_state.assessment)
             objects = st.session_state.objects
             in_zone = [obj for obj in objects if obj["in_zone"]]
+            closing = [obj for obj in objects if obj.get("approaching")]
             longest = max((obj["dwell"] for obj in in_zone), default=0.0)
             kpi_grid([
                 ("Tracked", len(objects), "road users in frame"),
                 ("In zone", len(in_zone), "inside the danger zone"),
+                ("Approaching", len(closing), "moving towards the zone"),
                 ("Longest dwell", f"{longest:.1f}s", "continuous occupancy"),
                 ("Session events", st.session_state.session_events, "saved to SQLite"),
-            ])
+            ], columns=2)
             st.markdown('<div class="section-label">Objects in view</div>', unsafe_allow_html=True)
             objects_list(objects)
             provenance(provenance_lines())
@@ -577,39 +664,74 @@ def render_history():
     ], columns=4)
 
     st.markdown('<div class="section-label">Filters</div>', unsafe_allow_html=True)
-    filters = st.columns([1, 1, 2])
+    filters = st.columns([1, 1, 2, 1])
     risk_filter = filters[0].selectbox("Risk level", ["All", "SAFE", "CAUTION", "HIGH RISK"])
     source_filter = filters[1].selectbox("Source", ["All"] + sorted({row["source"] for row in rows}))
-    search = filters[2].text_input("Search objects or explanation",
+    approach_filter = filters[2].selectbox("Approach input", ["All", "With approach", "Camera-only"])
+    search = filters[3].text_input("Search objects or explanation",
                                    placeholder="car, pedestrian, dwell…")
+
+    def matches_approach(row) -> bool:
+        if approach_filter == "All":
+            return True
+        flagged = bool(row.get("approach"))
+        return flagged if approach_filter == "With approach" else not flagged
 
     filtered = [
         row for row in rows
         if (risk_filter == "All" or row["risk_level"] == risk_filter)
         and (source_filter == "All" or row["source"] == source_filter)
+        and matches_approach(row)
         and (not search or search.lower() in f"{row['objects']} {row['reason']}".lower())
     ]
     shown = (summary["last"] or "—").replace("T", " ")
     st.caption(f"{len(filtered)} of {len(rows)} stored events shown · last event {shown}")
     history_table(filtered)
-    if filtered:
-        st.download_button(
-            "Download CSV",
-            pd.DataFrame(filtered).to_csv(index=False).encode("utf-8"),
-            file_name="crossing_events.csv",
-            mime="text/csv",
-        )
+
+    exports = st.columns([1, 1, 4])
+    exports[0].download_button(
+        "Download CSV",
+        pd.DataFrame(filtered).to_csv(index=False).encode("utf-8") if filtered else b"",
+        file_name="crossing_events.csv",
+        mime="text/csv",
+    )
+    exports[1].download_button(
+        "Download PDF report",
+        build_event_report(
+            filtered,
+            source_note=f"risk={risk_filter}, source={source_filter}, approach={approach_filter}",
+        ),
+        file_name="crossing_event_report.pdf",
+        mime="application/pdf",
+        help="A shareable summary of the filtered events (up to 120 rows).",
+    )
+    with exports[2]:
+        confirm_clear = st.checkbox("I understand this permanently deletes the stored events",
+                                    key="confirm_clear")
+        if st.button("Clear all events", disabled=not confirm_clear or db_error is not None):
+            try:
+                db.clear()
+                st.toast("Event history cleared.", icon="🗑️")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Could not clear the event history: {exc}")
 
     st.markdown('<div class="section-label">Analytics</div>', unsafe_allow_html=True)
     analytics(filtered)
+    trend = st.columns(2)
+    with trend[0]:
+        events_by_hour(filtered)
+    with trend[1]:
+        approach_donut(filtered)
+    dwell_histogram(filtered)
 
 
 def render_about():
-    page_intro("About the project", f"{APP_TITLE} · {PROJECT_ID}")
+    page_intro("About the project", f"{APP_TITLE} · {PROJECT_ID} · v{APP_VERSION}")
     left, right = st.columns([1.45, 1], gap="large")
     with left:
         st.markdown(
-            """
+            f"""
 #### Objective
 Demonstrate automated visual situational awareness at an unmanned level crossing: detect road
 users near the track, decide whether they occupy a configurable danger zone, and report a risk
@@ -618,11 +740,13 @@ level with the reasoning behind it.
 #### How a frame is processed
 1. A frame arrives from a webcam, an uploaded clip, or the generated demo scene.
 2. YOLO detects person, bicycle, car, motorcycle, bus and truck (nano model, CPU friendly).
-3. An IoU tracker keeps a stable ID per road user across frames.
+3. An IoU tracker keeps a stable ID per road user across frames and logs its ground-point path.
 4. The ground contact point of each box is tested against the zone polygon.
 5. Entry and exit are timestamped and dwell time inside the zone is measured.
-6. The rule engine returns SAFE / CAUTION / HIGH RISK with a score and explicit factors.
-7. The annotated frame is displayed, events go to SQLite, and an optional tone sounds.
+6. A velocity fitted to each track's recent path is projected {PREDICTION_HORIZON_SECONDS:.0f} s ahead;
+   road users forecast to cross into the zone are flagged with an ETA arrow.
+7. The rule engine returns SAFE / CAUTION / HIGH RISK with a score and explicit factors.
+8. The annotated frame is displayed, events go to SQLite, and an optional tone sounds.
 
 #### Risk weights
 | Factor | Weight |
@@ -631,7 +755,9 @@ level with the reasoning behind it.
 | Road users inside the zone | 45 + 5 per extra user |
 | Occupancy 4 / 10 / 20 s | +5 / +15 / +30 |
 | Vulnerable road user | +5 |
-| Approach and occupancy together | +10 |
+| Road users moving towards the zone | 25 + 5 per extra (up to 4 objects) |
+| Approach input and occupancy together | +10 |
+| Approach input while traffic closes on the zone | +5 |
 
 SAFE 0–24, CAUTION 25–74, HIGH RISK 75–100. Scores rank attention, not probability.
 """
@@ -649,15 +775,23 @@ state back to the node. The sketch, wiring table and troubleshooting live in
         st.markdown(
             """
 #### Technology
-Python 3.11+, Streamlit, OpenCV, Ultralytics YOLO (`yolo11n`), NumPy, Plotly, SQLite, pyserial
-(optional), Pytest. The model loads once and is shared; the demo scene runs without it.
+Python 3.11+, Streamlit, OpenCV, Ultralytics YOLO (`yolo11n`), NumPy, Plotly, SQLite, ReportLab,
+pyserial (optional), Pytest. The model loads once and is shared; the demo scene runs without it.
+"""
+        )
+        st.markdown(
+            """
+#### Danger-zone editing
+Choose a preset, type normalized polygon points, or expand *Pick points by clicking* and click
+corners directly on a reference frame — useful for matching the camera view to a real crossing.
 """
         )
         st.markdown(
             """
 #### Data and privacy
 Frames are processed in memory and never uploaded. SQLite stores event metadata only — time,
-risk, class, dwell, explanation — no images and no personal identifiers.
+risk, class, dwell, explanation — no images and no personal identifiers. Application logs stay
+in `data/logs/` and never leave the machine.
 """
         )
         st.warning(SAFETY_NOTICE)
@@ -684,6 +818,7 @@ else:
     model_chip = (f"YOLO {detector.status}", "ok" if detector.ready else "warn")
 
 topbar([
+    (f"v{APP_VERSION}", "info"),
     ("hosted runtime" if cloud else "local runtime", "warn" if cloud else "info"),
     model_chip,
     ("sensor connected" if link.connected else "sensor idle", "ok" if link.connected else ""),

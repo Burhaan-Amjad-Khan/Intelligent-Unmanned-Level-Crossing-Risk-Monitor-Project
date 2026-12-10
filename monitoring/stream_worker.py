@@ -13,6 +13,7 @@ import time
 
 import cv2
 
+from config.logging_setup import get_logger
 from config.settings import FRAME_DISPLAY_WIDTH, FRAME_JPEG_QUALITY
 
 
@@ -64,6 +65,7 @@ class StreamWorker:
     """Runs one video source in a daemon thread until it stops, fails or reaches the end."""
 
     MAX_PENDING = 240
+    MAX_CONSECUTIVE_READ_FAILURES = 25  # webcams hiccup; tolerate short gaps before giving up
 
     def __init__(self, source, processor, zone, *, confidence: float = 0.35,
                  source_label: str = "LIVE YOLO (REAL CAMERA)", approach_provider=None):
@@ -83,6 +85,7 @@ class StreamWorker:
         self._fps = 0.0
         self._frames = 0
         self._loops = 0
+        self._read_failures = 0
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -127,12 +130,22 @@ class StreamWorker:
 
     # ------------------------------------------------------------------ worker
     def _run(self) -> None:
+        logger = get_logger("monitoring.stream_worker")
         try:
             while not self._stop.is_set():
                 ok, frame = self.source.read()
                 if not ok:
-                    self.error = self.source.description
-                    break
+                    self._read_failures += 1
+                    is_file = bool(getattr(self.source, "is_file", False))
+                    if is_file or self._read_failures >= self.MAX_CONSECUTIVE_READ_FAILURES:
+                        self.error = self.source.description
+                        logger.warning("worker stopping: %s", self.error)
+                        break
+                    logger.info("transient read failure %d/%d (webcam)",
+                                self._read_failures, self.MAX_CONSECUTIVE_READ_FAILURES)
+                    time.sleep(0.05)
+                    continue
+                self._read_failures = 0
                 self._reset_on_loop()
                 approach, approach_source, sensor = self._approach()
                 result = self.processor.process(
@@ -145,6 +158,7 @@ class StreamWorker:
                 ))
         except Exception as exc:  # a dead thread must not take the page down silently
             self.error = f"Live pipeline stopped: {type(exc).__name__}: {exc}"
+            logger.exception("live pipeline stopped")
         finally:
             with self._lock:
                 self._running = False

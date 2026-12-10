@@ -86,18 +86,22 @@ def objects_list(objects) -> None:
         return
     rows = [
         '<div class="obj-row head"><span>ID</span><span>Class</span>'
-        "<span>Conf</span><span>Zone</span><span>Dwell</span></div>"
+        "<span>Conf</span><span>Zone</span><span>Dwell</span><span>ETA</span></div>"
     ]
     for obj in objects:
         inside = bool(obj["in_zone"])
         dwell = f"{obj['dwell']:.1f}s" if inside else "—"
+        eta = obj.get("eta")
+        eta_text = (f"~{eta:.1f}s" if (obj.get("approaching") and not inside
+                                       and eta is not None) else "—")
         rows.append(
             f'<div class="obj-row {"inside" if inside else ""}">'
             f'<span class="obj-id">#{obj["track_id"]}</span>'
             f'<span>{html.escape(str(obj["label"]).title())}</span>'
             f'<span>{float(obj["confidence"]):.0%}</span>'
             f'<span class="tag {"in" if inside else "out"}">{"in" if inside else "out"}</span>'
-            f"<span>{dwell}</span></div>"
+            f"<span>{dwell}</span>"
+            f'<span class="obj-eta">{eta_text}</span></div>'
         )
     st.markdown(f'<div class="obj-list">{"".join(rows)}</div>', unsafe_allow_html=True)
 

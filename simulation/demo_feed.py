@@ -119,7 +119,7 @@ def _sample(keys, moment: float) -> float:
         return 0.0
     if moment <= keys[0][0]:
         return keys[0][1]
-    for (t0, v0), (t1, v1) in zip(keys, keys[1:]):
+    for (t0, v0), (t1, v1) in zip(keys, keys[1:], strict=True):
         if moment <= t1:
             span = t1 - t0
             return v0 + (v1 - v0) * ((moment - t0) / span if span > 0 else 1.0)
