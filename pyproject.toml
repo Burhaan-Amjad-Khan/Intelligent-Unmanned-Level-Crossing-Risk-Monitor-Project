@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "level-crossing-risk-monitor"
+version = "2.0.0"
+description = "Camera-based risk awareness prototype for unmanned railway level crossings (ISET_IP-028)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Burhaan Amjad Khan" }]
+keywords = ["computer-vision", "yolo", "level-crossing", "safety", "streamlit"]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Framework :: Streamlit",
+    "Topic :: Scientific/Engineering :: Computer Vision",
+]
+
+dependencies = [
+    "streamlit>=1.40,<2",
+    "opencv-python-headless>=4.10,<6",
+    "numpy>=1.26,<3",
+    "pandas>=2.2,<4",
+    "plotly>=5.24,<7",
+    "pillow>=10,<12",
+    "streamlit-image-coordinates>=0.4.1,<0.5",
+]
+
+[project.optional-dependencies]
+# Real YOLO inference. The demo scene runs without this group.
+vision = [
+    "torch>=2.2,<3",
+    "torchvision>=0.17,<1",
+    "ultralytics>=8.3,<9",
+]
+hardware = ["pyserial>=3.5,<4"]
+reports = ["reportlab>=4.2,<5"]
+dev = ["pytest>=8.3,<9", "ruff>=0.6"]
+
+[tool.setuptools]
+packages = ["alerts", "config", "dashboard", "database", "detection",
+            "hardware", "monitoring", "risk_engine", "simulation"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [".venv", "hardware"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+# E501 (long lines) stays off: markdown/docstrings wrap naturally, code keeps 100.
+ignore = ["E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# Streamlit pages use wide widget calls and emoji in UI copy.
+"app.py" = ["E402"]

@@ -2,11 +2,13 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 data/*.db
 data/*.png
 data/*.mp4
 data/*.avi
 data/*.mov
+data/logs/
 data/.writable
 .streamlit/secrets.toml
 *.pt
