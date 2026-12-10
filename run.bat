@@ -1,7 +1,12 @@
 @echo off
+title Level-Crossing Risk Monitor
 REM One-command launcher for the Intelligent Unmanned Level-Crossing Risk Monitor.
-REM Creates/activates the venv, installs anything missing, then runs the app.
+REM Double-clicking this file is enough: it updates the code, creates/activates the
+REM venv, installs anything missing, then runs the app.
 cd /d "%~dp0"
+
+REM Best-effort self-update: silently skipped when offline or not a git clone.
+where git >nul 2>nul && git pull --ff-only >nul 2>nul
 
 where python >nul 2>nul
 if errorlevel 1 (
