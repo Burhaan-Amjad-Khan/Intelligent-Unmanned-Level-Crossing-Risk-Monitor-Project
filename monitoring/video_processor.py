@@ -72,11 +72,15 @@ class VideoProcessor:
                     horizon=PREDICTION_HORIZON_SECONDS,
                     min_speed=MIN_APPROACH_SPEED_RATIO * height,
                 )
+            ground_x, ground_y = track.bbox[0] + (track.bbox[2] - track.bbox[0]) / 2, track.bbox[3]
             objects.append({
                 "track_id": track.track_id,
                 "label": track.label,
                 "confidence": round(track.confidence, 3),
                 "bbox": track.bbox,
+                # Normalized ground contact point (0..1) feeds the 3D zone twin.
+                "ground": (round(ground_x / max(1, width), 4),
+                           round(ground_y / max(1, height), 4)),
                 "in_zone": track.in_zone,
                 "dwell": round(track.dwell(now), 1),
                 "approaching": approach_hit is not None,

@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -38,12 +39,18 @@ from dashboard.components import (
     empty_stage,
     history_table,
     kpi_grid,
+    mission_clock,
     objects_list,
     page_intro,
+    pipeline_flow,
     provenance,
     risk_panel,
+    safety_strip,
+    session_trend,
+    stage_block,
     telemetry,
     topbar,
+    zone_3d_scene,
 )
 from dashboard.styles import inject_css
 from database.db_manager import DatabaseManager
@@ -132,11 +139,11 @@ def _picker_canvas(scenario_name: str | None, width: int) -> np.ndarray:
 with st.sidebar:
     st.markdown(
         '<div class="side-brand"><div class="mark">LC</div><div>'
-        '<div class="name">Level-Crossing Monitor</div>'
-        f'<div class="meta">{PROJECT_ID}</div></div></div>',
+        '<div class="name">Crossing Risk Monitor</div>'
+        f'<div class="meta">{PROJECT_ID} · v{APP_VERSION}</div></div></div>',
         unsafe_allow_html=True,
     )
-    page = st.radio("Navigation", ["Monitor", "History & analytics", "About"],
+    page = st.radio("Navigation", ["Mission monitor", "Events & analytics", "Project dossier"],
                     key="page", label_visibility="collapsed")
 
     st.markdown('<div class="side-label">Video source</div>', unsafe_allow_html=True)
@@ -296,8 +303,9 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
     demo = mode.startswith("Demo")
     source_short = "Demo scene" if demo else ("Webcam" if mode == "Webcam" else "Video file")
     page_intro(
-        "Live monitor",
-        "Annotated frames, danger-zone occupancy and an explained risk level for the current frame.",
+        "Mission monitor",
+        "Annotated frames, danger-zone occupancy, a 5 s approach forecast and an explained "
+        "risk level for the current frame.",
     )
     telemetry([
         ("Source", source_short, "" if demo else "info"),
@@ -464,6 +472,14 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             source_label="DEMO SCENE (SIMULATED)", now=time.monotonic(),
         )
 
+    def record_trend() -> None:
+        """Keep a short session history of the risk score for the live trace."""
+        trend = st.session_state.setdefault("trend", [])
+        trend.append((datetime.now(), int(st.session_state.assessment.score),
+                      st.session_state.assessment.state))
+        if len(trend) > 180:
+            del trend[: len(trend) - 180]
+
     def pull_worker_frames():
         """Copy whatever the background pipeline produced; this never waits for inference."""
         worker = st.session_state.worker
@@ -473,6 +489,7 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             log_entry(record.assessment, record.objects, record.transitions, record.approach)
             st.session_state.assessment = record.assessment
             st.session_state.objects = list(record.objects)
+            st.session_state.approach_flag = bool(record.approach)
             if record.sensor is not None:
                 st.session_state.sensor = record.sensor
             mirror_hardware(record.assessment.state)
@@ -483,6 +500,8 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             st.session_state.frames = snapshot.frames
         if snapshot.fps:
             st.session_state.fps = snapshot.fps
+        if worker.running:
+            record_trend()
         if not worker.running:
             # End of clip or a capture failure: refresh the whole page so the controls and
             # the message match the stopped state instead of waiting for the next click.
@@ -581,6 +600,7 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
                 st.session_state.last_frame = encode_frame(result.frame)
                 st.session_state.assessment = result.assessment
                 st.session_state.objects = result.objects
+                st.session_state.approach_flag = bool(result.approach)
                 st.session_state.frames += 1
                 now = time.monotonic()
                 previous = st.session_state.last_tick
@@ -590,25 +610,24 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
                                             if st.session_state.fps else instantaneous)
                 st.session_state.last_tick = now
                 mirror_hardware(result.assessment.state)
+                record_trend()
 
         video_col, side_col = st.columns([1.7, 1], gap="medium")
         with video_col:
             if st.session_state.last_frame is not None:
                 payload = base64.b64encode(st.session_state.last_frame).decode("ascii")
-                st.markdown(
-                    '<img class="stage-frame" alt="Annotated level-crossing frame" '
-                    f'src="data:image/jpeg;base64,{payload}">',
-                    unsafe_allow_html=True,
+                stage_block(
+                    payload,
+                    running=bool(st.session_state.running),
+                    source=source_short,
+                    fps=float(st.session_state.fps or 0.0),
+                    confidence=confidence,
+                    zone_points=len(zone),
+                    model="simulated feed" if demo else "YOLO yolo11n",
                 )
                 note = (caption_text() if st.session_state.running
                         else "Stopped · last processed frame retained")
                 st.markdown(f'<div class="stage-note">{note}</div>', unsafe_allow_html=True)
-                stamp = time.strftime("%Y%m%d_%H%M%S")
-                st.download_button(
-                    "Save frame (JPG)", st.session_state.last_frame,
-                    file_name=f"crossing_frame_{stamp}.jpg", mime="image/jpeg",
-                    help="Downloads the annotated frame currently displayed.",
-                )
             else:
                 title, message = empty_message()
                 empty_stage(title, message)
@@ -642,6 +661,37 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
 
     live_view()
 
+    # Below the ticking fragment: frame export and the awareness panel. The export button
+    # is rebuilt on full reruns only — a download widget re-rendered five times a second
+    # was costly. The awareness panel runs as a slower fragment so the 3D twin stays
+    # live without competing with the 5 Hz video refresh.
+    if st.session_state.last_frame is not None:
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        actions = st.columns([0.3, 3])
+        actions[0].download_button(
+            "Save frame (JPG)", st.session_state.last_frame,
+            file_name=f"crossing_frame_{stamp}.jpg", mime="image/jpeg",
+            help="Downloads the annotated frame currently displayed.",
+        )
+
+    @st.fragment(run_every=0.8 if st.session_state.running else None, key="awareness-view")
+    def awareness_view():
+        st.markdown(
+            '<div class="section-label">Zone digital twin · interactive 3D situational '
+            "awareness</div>", unsafe_allow_html=True)
+        twin_cols = st.columns([1.5, 1], gap="medium")
+        with twin_cols[0]:
+            zone_3d_scene(zone, st.session_state.objects,
+                          bool(st.session_state.get("approach_flag")))
+        with twin_cols[1]:
+            st.markdown('<div class="section-label">Session risk trace</div>',
+                        unsafe_allow_html=True)
+            st.caption("Risk score through the current session, with the caution (25) and "
+                       "high-risk (75) thresholds marked.")
+            session_trend(st.session_state.get("trend") or [])
+
+    awareness_view()
+
 
 def render_history():
     rows, summary = [], {"total": 0, "by_risk": {}, "zone_entries": 0, "last": None}
@@ -653,7 +703,7 @@ def render_history():
             st.error(f"Event history could not be read: {exc}")
 
     page_intro(
-        "History & analytics",
+        "Events & analytics",
         "Every risk state change and danger-zone crossing, stored in the local SQLite database.",
     )
     kpi_grid([
@@ -727,85 +777,91 @@ def render_history():
 
 
 def render_about():
-    page_intro("About the project", f"{APP_TITLE} · {PROJECT_ID} · v{APP_VERSION}")
-    left, right = st.columns([1.45, 1], gap="large")
+    page_intro("Project dossier", f"{APP_TITLE} · {PROJECT_ID} · v{APP_VERSION}")
+    safety_strip(SAFETY_NOTICE)
+    left, right = st.columns([1.5, 1], gap="large")
     with left:
         st.markdown(
-            f"""
-#### Objective
-Demonstrate automated visual situational awareness at an unmanned level crossing: detect road
-users near the track, decide whether they occupy a configurable danger zone, and report a risk
-level with the reasoning behind it.
-
-#### How a frame is processed
-1. A frame arrives from a webcam, an uploaded clip, or the generated demo scene.
-2. YOLO detects person, bicycle, car, motorcycle, bus and truck (nano model, CPU friendly).
-3. An IoU tracker keeps a stable ID per road user across frames and logs its ground-point path.
-4. The ground contact point of each box is tested against the zone polygon.
-5. Entry and exit are timestamped and dwell time inside the zone is measured.
-6. A velocity fitted to each track's recent path is projected {PREDICTION_HORIZON_SECONDS:.0f} s ahead;
-   road users forecast to cross into the zone are flagged with an ETA arrow.
-7. The rule engine returns SAFE / CAUTION / HIGH RISK with a score and explicit factors.
-8. The annotated frame is displayed, events go to SQLite, and an optional tone sounds.
-
-#### Risk weights
-| Factor | Weight |
-| --- | --- |
-| Approach input active | 35 |
-| Road users inside the zone | 45 + 5 per extra user |
-| Occupancy 4 / 10 / 20 s | +5 / +15 / +30 |
-| Vulnerable road user | +5 |
-| Road users moving towards the zone | 25 + 5 per extra (up to 4 objects) |
-| Approach input and occupancy together | +10 |
-| Approach input while traffic closes on the zone | +5 |
-
-SAFE 0–24, CAUTION 25–74, HIGH RISK 75–100. Scores rank attention, not probability.
-"""
-        )
-        st.markdown(
-            """
-#### Hardware option
-A table-top sensor node (Arduino + HC-SR04 + buzzer + LED + optional servo barrier) sends JSON
-over serial. The app uses it as the approach input for live camera analysis and mirrors the risk
-state back to the node. The sketch, wiring table and troubleshooting live in
-`hardware/README.md`. It is a bench model, never real railway equipment.
-"""
+            '<div class="dossier">'
+            "<h4>Mission objective</h4>"
+            "<p>Demonstrate automated visual situational awareness at an unmanned level "
+            "crossing: detect road users near the track, decide whether they occupy a "
+            "configurable danger zone, forecast who is closing in, and report an explained "
+            "risk level with a full event trail. The system is a demonstration prototype "
+            "and never interfaces with railway signalling or barriers.</p>"
+            "<h4>Processing pipeline</h4>"
+            f"{pipeline_flow()}"
+            "<h4>How a frame is processed</h4>"
+            "<ol>"
+            "<li>A frame arrives from a webcam, an uploaded clip, or the generated demo scene.</li>"
+            "<li>YOLO detects person, bicycle, car, motorcycle, bus and truck "
+            "(nano model, CPU friendly).</li>"
+            "<li>An IoU tracker keeps a stable ID per road user across frames and logs its "
+            "ground-point path.</li>"
+            "<li>The ground contact point of each box is tested against the zone polygon.</li>"
+            "<li>Entry and exit are timestamped and dwell time inside the zone is measured.</li>"
+            f"<li>A velocity fitted to each track's recent path is projected "
+            f"{PREDICTION_HORIZON_SECONDS:.0f} s ahead; road users forecast to cross into the "
+            "zone are flagged with an ETA arrow.</li>"
+            "<li>The rule engine returns SAFE / CAUTION / HIGH RISK with a score and explicit "
+            "factors.</li>"
+            "<li>The annotated frame and the 3D twin are displayed, events go to SQLite, and "
+            "an optional tone sounds.</li>"
+            "</ol>"
+            "<h4>Risk weights</h4>"
+            "<table><tr><th>Factor</th><th>Weight</th></tr>"
+            "<tr><td>Approach input active</td><td>35</td></tr>"
+            "<tr><td>Road users inside the zone</td><td>45 + 5 per extra user</td></tr>"
+            "<tr><td>Occupancy 4 / 10 / 20 s</td><td>+5 / +15 / +30</td></tr>"
+            "<tr><td>Vulnerable road user</td><td>+5</td></tr>"
+            "<tr><td>Road users moving towards the zone</td><td>25 + 5 per extra "
+            "(up to 4 objects)</td></tr>"
+            "<tr><td>Approach input and occupancy together</td><td>+10</td></tr>"
+            "<tr><td>Approach input while traffic closes on the zone</td><td>+5</td></tr>"
+            "</table>"
+            "<p>SAFE 0–24 · CAUTION 25–74 · HIGH RISK 75–100. Scores rank attention, "
+            "not probability.</p>"
+            "</div>",
+            unsafe_allow_html=True,
         )
     with right:
         st.markdown(
-            """
-#### Technology
-Python 3.11+, Streamlit, OpenCV, Ultralytics YOLO (`yolo11n`), NumPy, Plotly, SQLite, ReportLab,
-pyserial (optional), Pytest. The model loads once and is shared; the demo scene runs without it.
-"""
-        )
-        st.markdown(
-            """
-#### Danger-zone editing
-Choose a preset, type normalized polygon points, or expand *Pick points by clicking* and click
-corners directly on a reference frame — useful for matching the camera view to a real crossing.
-"""
-        )
-        st.markdown(
-            """
-#### Data and privacy
-Frames are processed in memory and never uploaded. SQLite stores event metadata only — time,
-risk, class, dwell, explanation — no images and no personal identifiers. Application logs stay
-in `data/logs/` and never leave the machine.
-"""
-        )
-        st.warning(SAFETY_NOTICE)
-        st.markdown(
-            """
-#### Future scope
-Crossing-specific datasets and metrics, multi-camera correlation, a reviewed train interface,
-barrier-state integration, operator acknowledgement, long-term trend reporting, and independent
-functional-safety assessment before any real deployment.
-"""
+            '<div class="dossier">'
+            "<h4>Specification</h4>"
+            '<div class="spec-grid">'
+            '<div class="spec"><b>Detection</b><span>YOLO yolo11n · 6 road-user classes</span></div>'
+            '<div class="spec"><b>Forecast</b><span>5 s time-to-zone ETA per track</span></div>'
+            '<div class="spec"><b>Tracking</b><span>IoU tracker · ground-point history</span></div>'
+            '<div class="spec"><b>Storage</b><span>SQLite event log · CSV / PDF export</span></div>'
+            '<div class="spec"><b>Hardware</b><span>Arduino + HC-SR04 bench node</span></div>'
+            '<div class="spec"><b>Runtime</b><span>Python 3.11+ · OpenCV · Streamlit</span></div>'
+            "</div>"
+            "<h4>Hardware option</h4>"
+            "<p>A table-top sensor node (Arduino + HC-SR04 + buzzer + LED + optional servo "
+            "barrier) sends JSON over serial. The app uses it as the approach input for live "
+            "camera analysis and mirrors the risk state back to the node. The sketch, wiring "
+            "table and troubleshooting live in <code>hardware/README.md</code>. It is a bench "
+            "model, never real railway equipment.</p>"
+            "<h4>Danger-zone editing</h4>"
+            "<p>Choose a preset, type normalized polygon points, or expand <i>Pick points by "
+            "clicking</i> and click corners directly on a reference frame — useful for "
+            "matching the camera view to a real crossing.</p>"
+            "<h4>Data and privacy</h4>"
+            "<p>Frames are processed in memory and never uploaded. SQLite stores event metadata "
+            "only — time, risk, class, dwell, explanation — no images and no personal "
+            "identifiers. Application logs stay in <code>data/logs/</code> and never leave "
+            "the machine.</p>"
+            "<h4>Future scope</h4>"
+            "<p>Crossing-specific datasets and metrics, multi-camera correlation, a reviewed "
+            "train interface, barrier-state integration, operator acknowledgement, long-term "
+            "trend reporting, and independent functional-safety assessment before any real "
+            "deployment.</p>"
+            "</div>",
+            unsafe_allow_html=True,
         )
 
 
-if page != "Monitor":
+if page != "Mission monitor":
     background_worker = st.session_state.get("worker")
     if isinstance(background_worker, StreamWorker):
         background_worker.stop()
@@ -817,15 +873,19 @@ if mode.startswith("Demo"):
 else:
     model_chip = (f"YOLO {detector.status}", "ok" if detector.ready else "warn")
 
-topbar([
-    (f"v{APP_VERSION}", "info"),
-    ("hosted runtime" if cloud else "local runtime", "warn" if cloud else "info"),
-    model_chip,
-    ("sensor connected" if link.connected else "sensor idle", "ok" if link.connected else ""),
-    ("zone valid" if not zone_error else "zone invalid", "ok" if not zone_error else "bad"),
-])
+bar_col, clock_col = st.columns([4.15, 1.45], vertical_alignment="center", gap="small")
+with bar_col:
+    topbar([
+        (f"v{APP_VERSION}", "info"),
+        ("hosted runtime" if cloud else "local runtime", "warn" if cloud else "info"),
+        model_chip,
+        ("sensor connected" if link.connected else "sensor idle", "ok" if link.connected else ""),
+        ("zone valid" if not zone_error else "zone invalid", "ok" if not zone_error else "bad"),
+    ])
+with clock_col:
+    mission_clock()
 
-if page == "Monitor":
+if page == "Mission monitor":
     source_signature = (
         mode, scenario_name, int(cam_index),
         getattr(upload, "name", None), getattr(upload, "size", None),
@@ -835,7 +895,7 @@ if page == "Monitor":
         mode=mode, scenario_name=scenario_name, upload=upload, cam_index=cam_index,
         source_signature=source_signature,
     )
-elif page == "History & analytics":
+elif page == "Events & analytics":
     render_history()
 else:
     render_about()

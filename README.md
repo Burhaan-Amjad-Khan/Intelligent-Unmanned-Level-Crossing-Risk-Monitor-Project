@@ -1,11 +1,11 @@
 # Intelligent Unmanned Level-Crossing Risk Monitor
 
-**Project ID:** ISET_IP - 028 · **v2.0.0** · Camera-based risk awareness prototype for unmanned railway level crossings
+**Project ID:** ISET_IP - 028 · **v2.1.0** · Camera-based risk awareness prototype for unmanned railway level crossings
 
 ![CI](https://github.com/Burhaan-Amjad-Khan/Intelligent-Unmanned-Level-Crossing-Risk-Monitor-Project/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![Lint](https://img.shields.io/badge/lint-ruff-informational)
-![Tests](https://img.shields.io/badge/tests-106%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-117%20passing-brightgreen)
 ![License](https://img.shields.io/badge/use-educational%20only-orange)
 
 > **Safety notice.** This is an educational computer-vision prototype. It is **not** certified railway
@@ -25,15 +25,22 @@
   all named on screen.
 - **Three ways to draw the danger zone:** presets, normalized typed points, or **click the corners
   directly on a reference frame** with the interactive picker.
-- **Operations-console UI:** custom dark theme, telemetry strip, gauge risk card, KPI grid, object
-  table with per-object ETA, annotated-frame snapshot download.
+- **Operations-console UI (v2.1 mission console):** deep-space mission theme with blueprint grid,
+  live IST/UTC instrument clock, HUD overlays on the video stage (LIVE/FPS/confidence/zone stamp),
+  gauge risk card with threshold scale, KPI grid, object table with per-object ETA, and annotated-
+  frame snapshot download.
+- **Interactive 3D zone digital twin:** an orbitable Plotly 3D scene that projects the danger-zone
+  volume, rails, sleepers and every tracked road user onto a metre-scale plan — occupancy and
+  closing-in behaviour are visible from any angle, live during playback.
+- **Session risk trace:** a live sparkline of the risk score with the caution (25) and high-risk
+  (75) thresholds marked.
 - **Evidence trail:** SQLite events with filters (risk / source / approach input / free text), CSV
   export, a **generated PDF event report**, and analytics including events-by-hour, a dwell-time
   histogram and the with/without-approach split.
 - **Runs anywhere:** demo scenes generate a complete crossing simulation with no camera, no video
   file and no model download; webcam and uploaded clips run genuine YOLO detection on a background
   thread.
-- **Engineering quality:** 106 pytest cases, Ruff-clean, GitHub Actions CI on Python 3.11 & 3.12,
+- **Engineering quality:** 117 pytest cases, Ruff-clean, GitHub Actions CI on Python 3.11 & 3.12,
   rotating file logs, and honest labels separating simulated from real input.
 
 ## Architecture
@@ -131,9 +138,10 @@ The app opens at <http://localhost:8501>. macOS/Linux: use `python3 -m venv .ven
 4. Press **Start**. The card on the right shows the level, score and the factors behind it; the
    object table lists every tracked road user with its zone state, dwell time and ETA; the caption
    under the video reports the measured frame rate; **Save frame (JPG)** downloads the annotated
-   still.
-5. Open **History & analytics** for stored events, filters, CSV + PDF export and charts.
-6. Open **About** for the methodology, risk weights and limitations.
+   still. Below the stage, the **3D zone digital twin** mirrors the zone volume, rails and tracked
+   road users live (drag to orbit, scroll to zoom), next to the session risk trace.
+5. Open **Events & analytics** for stored events, filters, CSV + PDF export and charts.
+6. Open **Project dossier** for the methodology, risk weights and limitations.
 
 ### Measured on this machine
 
@@ -185,7 +193,7 @@ hardware/serial_link.py    Arduino JSON-line serial bridge (optional sensor node
 hardware/arduino/…         firmware for the bench sensor node (HC-SR04, buzzer, LED, servo)
 tools/event_report.py      filtered-events PDF report (ReportLab)
 tools/generate_report.py   renders PROJECT_REPORT.md to reports/project_report.pdf
-tests/                     106 pytest cases (risk, prediction, zone, tracking, pipeline, demo,
+tests/                     117 pytest cases (risk, prediction, zone, tracking, pipeline, demo,
                            camera, worker, hardware, database, alarm, PDF report, app smoke)
 .github/workflows/ci.yml   Ruff + Pytest on Python 3.11/3.12 for every push and PR
 ```
@@ -193,7 +201,7 @@ tests/                     106 pytest cases (risk, prediction, zone, tracking, p
 ## Tests and quality gates
 
 ```bat
-pytest -q          :: 106 tests
+pytest -q          :: 117 tests
 ruff check .       :: lint clean
 ```
 

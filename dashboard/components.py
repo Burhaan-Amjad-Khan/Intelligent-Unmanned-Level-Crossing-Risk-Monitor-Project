@@ -1,17 +1,47 @@
-"""Reusable dashboard pieces: header, telemetry, risk card, lists and charts."""
+"""Reusable dashboard pieces: mission bar, telemetry, risk card, 3D zone twin, lists and charts."""
 
 from __future__ import annotations
 
 import html
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from config.settings import PROJECT_ID
 
-STATE_COLOURS = {"SAFE": "#3ecf8e", "CAUTION": "#f2b544", "HIGH RISK": "#f2556d"}
+STATE_COLOURS = {"SAFE": "#3fdba0", "CAUTION": "#ffb64d", "HIGH RISK": "#ff5470"}
 TONES = {"SAFE": "safe", "CAUTION": "caution", "HIGH RISK": "high"}
+
+IST_TZ = "Asia/Kolkata"
+try:  # zoneinfo depends on system tz data; degrade to UTC instead of crashing.
+    ZoneInfo(IST_TZ)
+    _HAS_IST = True
+except Exception:  # pragma: no cover - environment dependent
+    _HAS_IST = False
+
+# --- 3D zone twin geometry ------------------------------------------------------
+ROAD_WIDTH_M = 10.0      # lateral extent of the schematic road
+ROAD_DEPTH_M = 8.0       # extent from the camera towards the horizon
+RAIL_IMAGE_Y = 0.40      # image-space y of the rail line (matches the default zone top)
+GAUGE_M = 1.435          # standard track gauge, used only for schematic realism
+WALL_HEIGHT_M = 1.15
+OBJECT_HEIGHT_M = {
+    "person": 1.7, "bicycle": 1.5, "motorcycle": 1.5,
+    "car": 1.5, "bus": 3.0, "truck": 2.6, "train": 3.5,
+}
+OBJECT_SYMBOL = {
+    "person": "circle", "bicycle": "diamond", "motorcycle": "diamond",
+    "car": "square", "bus": "square", "truck": "square", "train": "cross",
+}
+C_IN_ZONE = "#ff5470"
+C_APPROACHING = "#ffb64d"
+C_CLEAR = "#43d7ee"
+C_RAIL = "#93a7bd"
+C_SLEEPER = "#5a4a3d"
 
 
 def _chip(label: str, tone: str = "") -> str:
@@ -21,18 +51,45 @@ def _chip(label: str, tone: str = "") -> str:
 def topbar(chips=()) -> None:
     chip_html = "".join(_chip(label, tone) for label, tone in chips)
     st.markdown(
-        '<div class="topbar"><div class="tb-left"><div class="tb-mark">LC</div>'
-        '<div><div class="tb-name">Intelligent Unmanned Level-Crossing Risk Monitor</div>'
-        f'<div class="tb-meta">{PROJECT_ID} · camera-based risk awareness</div></div></div>'
-        f'<div class="tb-right">{chip_html}</div></div>',
+        '<div class="missionbar"><div class="mb-left"><div class="mb-emblem">LC</div>'
+        '<div><div class="mb-title">Intelligent Unmanned <em>Level-Crossing</em> Risk Monitor</div>'
+        f'<div class="mb-meta">{PROJECT_ID} · camera-based risk awareness · demo prototype</div>'
+        f"</div></div>"
+        f'<div class="mb-right">{chip_html}</div></div>',
         unsafe_allow_html=True,
     )
 
 
+def _clock_tick() -> None:
+    utc = datetime.now(UTC)
+    zones = [("UTC", utc)]
+    if _HAS_IST:
+        zones.insert(0, ("IST", utc.astimezone(ZoneInfo(IST_TZ))))
+    spans, dates = [], set()
+    for name, value in zones:
+        spans.append(f'<span class="t">{value.strftime("%H:%M:%S")}</span>'
+                     f'<span class="tz">{name}</span>')
+        dates.add(value.strftime("%d %b %Y"))
+    date = dates.pop() if len(dates) == 1 else " · ".join(sorted(dates))
+    sep = '<span class="sep"></span>' if len(spans) > 1 else ""
+    st.markdown(
+        f'<div class="clock">{sep.join(spans)}<span class="sep"></span>'
+        f'<span class="tz">{html.escape(date)}</span></div>',
+        unsafe_allow_html=True,
+    )
+
+
+@st.fragment(run_every=1.0)
+def mission_clock() -> None:
+    """Live IST/UTC instrument clock. A tiny fragment so the page itself is untouched."""
+    _clock_tick()
+
+
 def page_intro(title: str, subtitle: str) -> None:
     st.markdown(
-        f'<div class="page-intro"><h1>{html.escape(title)}</h1>'
-        f"<p>{html.escape(subtitle)}</p></div>",
+        f'<div class="page-intro"><div class="bar"></div><div>'
+        f"<h1>{html.escape(title)}</h1>"
+        f"<p>{html.escape(subtitle)}</p></div></div>",
         unsafe_allow_html=True,
     )
 
@@ -51,14 +108,17 @@ def risk_panel(assessment) -> None:
     tone = TONES.get(assessment.state, "safe")
     factors = "".join(f"<li>{html.escape(str(factor))}</li>" for factor in assessment.factors)
     stamp = assessment.timestamp.strftime("%H:%M:%S")
+    score = max(0, min(100, int(assessment.score)))
     st.markdown(
-        f'<section class="risk-panel {tone}" style="--tone:var(--{tone})">'
+        f'<section class="risk-panel {tone}" style="--tone:var(--{tone});--pct:{score}">'
         '<div class="risk-head">'
-        f'<div class="gauge" style="--pct:{assessment.score}"><b>{assessment.score}'
-        "<small>/100</small></b></div>"
+        f'<div class="gauge"><b>{score}<small>/100</small></b></div>'
         f'<div><div class="risk-state">{assessment.state}</div>'
         f'<div class="risk-time">updated {stamp}</div></div>'
         "</div>"
+        '<div class="risk-scale"><div class="marker"></div></div>'
+        '<div class="risk-scale-labels"><span>safe · 0</span>'
+        "<span>caution · 25</span><span>high · 75</span></div>"
         f'<ul class="risk-factors">{factors}</ul></section>',
         unsafe_allow_html=True,
     )
@@ -122,6 +182,29 @@ def empty_stage(title: str, message: str) -> None:
     )
 
 
+def stage_block(payload_b64: str, *, running: bool, source: str, fps: float,
+                confidence: float, zone_points: int, model: str) -> None:
+    """Video frame plus corner HUD overlays, emitted as one HTML block."""
+    state_chip = ('<span class="hud-pill red"><span class="rec-dot"></span>&nbsp;LIVE</span>'
+                  if running else
+                  '<span class="hud-pill"><span class="rec-dot idle"></span>&nbsp;STANDBY</span>')
+    stamp = datetime.now(UTC).astimezone().strftime("%d %b %Y · %H:%M:%S")
+    st.markdown(
+        '<div class="stage-wrap">'
+        '<img class="stage-frame" alt="Annotated level-crossing frame" '
+        f'src="data:image/jpeg;base64,{payload_b64}">'
+        f'<div class="hud tl">{state_chip}<span class="hud-pill">{html.escape(source)}</span></div>'
+        f'<div class="hud tr">'
+        f'<span class="hud-pill">{fps:.1f} FPS</span>'
+        f'<span class="hud-pill">CONF {confidence:.2f}</span></div>'
+        f'<div class="hud bl"><span class="hud-pill">{stamp}</span></div>'
+        f'<div class="hud br"><span class="hud-pill">ZONE {int(zone_points)}PT</span>'
+        f'<span class="hud-pill">{html.escape(model)}</span></div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def history_table(rows) -> None:
     if not rows:
         st.markdown(
@@ -154,19 +237,281 @@ def history_table(rows) -> None:
     )
 
 
+# ------------------------------------------------------------------------- 3D twin
+def _lat(x_norm: float) -> float:
+    """Image-space x (0..1) to lateral metres across the road."""
+    return (float(x_norm) - 0.5) * ROAD_WIDTH_M
+
+
+def _depth(y_norm: float) -> float:
+    """Image-space y (0..1, growing downwards) to metres from the camera."""
+    return (1.0 - float(y_norm)) * ROAD_DEPTH_M
+
+
+def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
+    """Interactive 3D schematic of the crossing: rails, danger-zone volume, road users.
+
+    A lightweight digital twin — the zone polygon and every tracked road user's
+    normalized ground point are projected onto a metre-scale plan so operators can
+    orbit the scene and see occupancy and closing-in behaviour from any angle.
+    """
+    fig = go.Figure()
+
+    # Ground plane (asphalt) -----------------------------------------------------
+    hw, d = ROAD_WIDTH_M / 2, ROAD_DEPTH_M
+    fig.add_trace(go.Mesh3d(
+        x=[-hw, hw, hw, -hw], y=[0, 0, 0, 0], z=[0, 0, d, d],
+        i=[0, 0], j=[1, 2], k=[2, 3], color="#14243a", opacity=0.95,
+        hoverinfo="skip", showlegend=False, name="road",
+    ))
+    fig.add_trace(go.Mesh3d(
+        x=[-hw - 0.8, hw + 0.8, hw + 0.8, -hw - 0.8],
+        y=[-0.03, -0.03, -0.03, -0.03], z=[0, 0, d + 1.2, d + 1.2],
+        i=[0, 0], j=[1, 2], k=[2, 3], color="#0c1524", opacity=0.95,
+        hoverinfo="skip", showlegend=False, name="terrain",
+    ))
+
+    # Reference grid --------------------------------------------------------------
+    grid_x, grid_z = [], []
+    for step in range(1, 5):        # longitudinal lines across the road (varying x)
+        x = -hw + step * (ROAD_WIDTH_M / 5)
+        grid_x += [x, x, None]
+        grid_z += [0, d, None]
+    for step in range(1, 4):        # lateral lines across the road (varying z)
+        z = step * (d / 4)
+        grid_x += [-hw, hw, None]
+        grid_z += [z, z, None]
+    fig.add_trace(go.Scatter3d(
+        x=grid_x, y=[0.005] * len(grid_x), z=grid_z, mode="lines",
+        line=dict(color="#2b3f5e", width=1), hoverinfo="skip", showlegend=False,
+    ))
+
+    # Track: two rails on sleepers, crossing the road ------------------------------
+    rail_depth = _depth(RAIL_IMAGE_Y)
+    rail_a, rail_b = rail_depth + GAUGE_M / 2, rail_depth - GAUGE_M / 2
+    line_x, line_y, line_z = [], [], []
+    for rail in (rail_a, rail_b):
+        line_x += [-hw - 0.8, hw + 0.8, None]
+        line_y += [0.14, 0.14, None]
+        line_z += [rail, rail, None]
+    fig.add_trace(go.Scatter3d(
+        x=line_x, y=line_y, z=line_z, mode="lines",
+        line=dict(color=C_RAIL, width=3), hoverinfo="skip", showlegend=False,
+    ))
+    sleeper_x, sleeper_y, sleeper_z = [], [], []
+    for x in [i * 0.65 for i in range(-9, 10)]:
+        sleeper_x += [x, x, None]
+        sleeper_y += [0.03, 0.03, None]
+        sleeper_z += [rail_b - 0.45, rail_a + 0.45, None]
+    fig.add_trace(go.Scatter3d(
+        x=sleeper_x, y=sleeper_y, z=sleeper_z, mode="lines",
+        line=dict(color=C_SLEEPER, width=4), hoverinfo="skip", showlegend=False,
+    ))
+
+    # Train approach beam ----------------------------------------------------------
+    if approach:
+        fig.add_trace(go.Scatter3d(
+            x=[-hw - 0.8, hw + 0.8], y=[0.5, 0.5], z=[rail_depth, rail_depth],
+            mode="lines+markers+text", line=dict(color=C_IN_ZONE, width=6),
+            marker=dict(size=5, color=C_IN_ZONE, symbol="diamond"),
+            text=["", "TRAIN INBOUND"], textposition="top center",
+            textfont=dict(color=C_IN_ZONE, size=10, family="JetBrains Mono"),
+            hoverinfo="skip", showlegend=False,
+        ))
+
+    # Danger-zone volume ------------------------------------------------------------
+    if len(zone) >= 3:
+        pts = [(_lat(x), WALL_HEIGHT_M * 0.012, _depth(y)) for x, y in zone]
+        colour = C_IN_ZONE if any(bool(o.get("in_zone")) for o in objects) else C_CLEAR
+        xs, ys, zs = zip(*pts, strict=True)
+        n = len(pts)
+        fig.add_trace(go.Mesh3d(
+            x=xs, y=ys, z=zs, i=[0] * (n - 2), j=list(range(1, n - 1)),
+            k=list(range(2, n)), color=colour, opacity=0.30, hoverinfo="skip",
+            showlegend=False, name="danger zone",
+        ))
+        closed = list(pts) + [pts[0]]
+        bx, by, bz = zip(*closed, strict=True)
+        fig.add_trace(go.Scatter3d(
+            x=bx, y=[WALL_HEIGHT_M] * len(bx), z=bz, mode="lines",
+            line=dict(color=colour, width=4), hoverinfo="skip", showlegend=False,
+            name="zone wall top",
+        ))
+        fig.add_trace(go.Scatter3d(
+            x=bx, y=[0.012] * len(bx), z=bz, mode="lines",
+            line=dict(color=colour, width=4), hoverinfo="skip", showlegend=False,
+            name="zone edge",
+        ))
+        vx, vy, vz = [], [], []
+        for px, _, pz in pts:
+            vx += [px, px, None]
+            vy += [0.012, WALL_HEIGHT_M, None]
+            vz += [pz, pz, None]
+        fig.add_trace(go.Scatter3d(
+            x=vx, y=vy, z=vz, mode="lines", line=dict(color=colour, width=2),
+            hoverinfo="skip", showlegend=False,
+        ))
+
+    # Road users ---------------------------------------------------------------------
+    stems, heads = [], []
+    for obj in objects:
+        ground = obj.get("ground")
+        if not ground:
+            continue
+        gx, gy = float(ground[0]), float(ground[1])
+        x, z = _lat(gx), _depth(gy)
+        label = str(obj.get("label", "object"))
+        height = OBJECT_HEIGHT_M.get(label, 1.5)
+        colour = (C_IN_ZONE if obj.get("in_zone")
+                  else C_APPROACHING if obj.get("approaching") else C_CLEAR)
+        eta = obj.get("eta")
+        text = f"#{obj.get('track_id', '?')} {label}"
+        if obj.get("approaching") and not obj.get("in_zone") and eta is not None:
+            text += f" · ETA {eta:.1f}s"
+        stems.append((x, z, height, colour))
+        heads.append({
+            "x": x, "y": height, "z": z, "text": text,
+            "size": max(6, min(13, 5 + 8 * float(obj.get("confidence", 0.5)))),
+            "symbol": OBJECT_SYMBOL.get(label, "circle"), "colour": colour,
+        })
+    if heads:
+        stem_x, stem_y, stem_z, stem_c = [], [], [], []
+        for x, z, height, colour in stems:
+            stem_x += [x, x, None]
+            stem_y += [0.0, height, None]
+            stem_z += [z, z, None]
+            stem_c += [colour, colour, colour]
+        fig.add_trace(go.Scatter3d(
+            x=stem_x, y=stem_y, z=stem_z, mode="lines",
+            line=dict(color=stem_c, width=3),
+            hoverinfo="skip", showlegend=False,
+        ))
+        fig.add_trace(go.Scatter3d(
+            x=[h["x"] for h in heads],
+            y=[h["y"] for h in heads], z=[h["z"] for h in heads],
+            mode="markers+text",
+            marker=dict(size=[h["size"] for h in heads],
+                        color=[h["colour"] for h in heads],
+                        symbol=[h["symbol"] for h in heads],
+                        line=dict(width=1, color="rgba(255,255,255,0.5)")),
+            text=[h["text"] for h in heads], textposition="top center",
+            textfont=dict(size=10, color="#d7e5f4", family="JetBrains Mono"),
+            showlegend=False,
+        ))
+
+    # Camera position ------------------------------------------------------------------
+    fig.add_trace(go.Scatter3d(
+        x=[0], y=[2.3], z=[-0.7], mode="markers+text",
+        marker=dict(size=7, color=C_CLEAR, symbol="square"),
+        text=["CAM 01"], textposition="bottom center",
+        textfont=dict(size=9, color=C_CLEAR, family="JetBrains Mono"),
+        hoverinfo="skip", showlegend=False,
+    ))
+
+    fig.update_layout(
+        height=430, margin=dict(l=0, r=0, t=8, b=0),
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#93a5bc", size=10, family="Inter, sans-serif"),
+        scene=dict(
+            bgcolor="rgba(0,0,0,0)",
+            xaxis=dict(visible=False, range=[-hw - 1, hw + 1]),
+            yaxis=dict(visible=False, range=[0, 4.2]),
+            zaxis=dict(visible=False, range=[-1.4, d + 1.4]),
+            aspectmode="data",
+            camera=dict(eye=dict(x=0.55, y=1.02, z=-1.05),
+                        center=dict(x=0, y=-0.3, z=0.45),
+                        up=dict(x=0, y=1, z=0)),
+        ),
+    )
+    return fig
+
+
+def zone_3d_scene(zone, objects, approach: bool) -> None:
+    """Render the 3D twin, rebuilding the figure only when the scene actually changes."""
+    sig = (
+        tuple((round(float(x), 3), round(float(y), 3)) for x, y in zone),
+        bool(approach),
+        tuple(
+            (obj.get("track_id"), obj.get("label"), bool(obj.get("in_zone")),
+             bool(obj.get("approaching")),
+             round(float(obj["ground"][0]), 3), round(float(obj["ground"][1]), 3))
+            for obj in objects if obj.get("ground")
+        ),
+    )
+    stored_sig = st.session_state.get("scene_sig")
+    if sig != stored_sig or "scene_fig" not in st.session_state:
+        st.session_state["scene_sig"] = sig
+        st.session_state["scene_fig"] = zone_scene_figure(zone, objects, approach)
+    st.plotly_chart(
+        st.session_state["scene_fig"], config={"displayModeBar": False},
+        key="zone_scene_chart",
+    )
+
+
+def session_trend(history) -> None:
+    """Session risk-score sparkline with the caution and high-risk thresholds."""
+    if not history:
+        st.markdown('<div class="empty-note">The risk trace starts when a source runs.</div>',
+                    unsafe_allow_html=True)
+        return
+    times = [t.strftime("%H:%M:%S") for t, _, _ in history]
+    scores = [score for _, score, _ in history]
+    figure = go.Figure()
+    figure.add_trace(go.Scatter(
+        x=list(range(len(scores))), y=scores, mode="lines", fill="tozeroy",
+        line=dict(color="#43d7ee", width=2), fillcolor="rgba(67,215,238,0.08)",
+        text=times, hovertemplate="%{text}<br>score %{y}<extra></extra>",
+        showlegend=False,
+    ))
+    figure.add_hline(y=25, line_color="#ffb64d", line_width=1, line_dash="dot",
+                     annotation_text="CAUTION 25", annotation_font_size=9,
+                     annotation_font_color="#ffb64d")
+    figure.add_hline(y=75, line_color="#ff5470", line_width=1, line_dash="dot",
+                     annotation_text="HIGH 75", annotation_font_size=9,
+                     annotation_font_color="#ff5470")
+    figure.update_layout(
+        height=240, margin=dict(l=8, r=8, t=8, b=22),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(12,19,31,0.6)",
+        font=dict(color="#93a5bc", size=10, family="Inter, sans-serif"),
+        xaxis=dict(visible=False), yaxis=dict(range=[0, 105], gridcolor="#1d2a3c"),
+    )
+    st.plotly_chart(figure, config={"displayModeBar": False}, key="session_trend_chart")
+
+
+def pipeline_flow() -> str:
+    """HTML for the processing-pipeline diagram on the dossier page."""
+    nodes = [
+        ("Frame in", "webcam · upload · demo scene"),
+        ("YOLO11n detect", "person · bike · car · bus · truck"),
+        ("IoU tracker", "stable IDs, ground-point paths"),
+        ("Zone test", "polygon hit + dwell timing"),
+        ("Trajectory ETA", "5 s forecast of zone entry"),
+        ("Risk engine", "explained SAFE / CAUTION / HIGH"),
+        ("Outputs", "HUD · alerts · SQLite · reports"),
+    ]
+    inner = "".join(f'<div class="node"><b>{html.escape(title)}</b>'
+                    f"<i>{html.escape(sub)}</i></div>" for title, sub in nodes)
+    return f'<div class="pipe">{inner}</div>'
+
+
+def safety_strip(message: str) -> None:
+    st.markdown(f'<div class="safety-strip">{html.escape(message)}</div>',
+                unsafe_allow_html=True)
+
+
 def _style(figure, height: int = 280):
     figure.update_layout(
         height=height,
         margin=dict(l=14, r=10, t=42, b=14),
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(17,24,33,0.6)",
-        font=dict(color="#e8eef6", size=11, family="Inter, sans-serif"),
+        plot_bgcolor="rgba(12,19,31,0.6)",
+        font=dict(color="#e9f1fa", size=11, family="Inter, sans-serif"),
         legend=dict(bgcolor="rgba(0,0,0,0)"),
         title_font=dict(size=12),
     )
-    figure.update_xaxes(gridcolor="rgba(34,48,63,0.8)", zeroline=False,
+    figure.update_xaxes(gridcolor="rgba(29,42,60,0.9)", zeroline=False,
                         title_font=dict(size=10))
-    figure.update_yaxes(gridcolor="rgba(34,48,63,0.8)", zeroline=False,
+    figure.update_yaxes(gridcolor="rgba(29,42,60,0.9)", zeroline=False,
                         title_font=dict(size=10))
     return figure
 
@@ -201,5 +546,5 @@ def analytics(rows) -> None:
     if not classes.empty:
         figure = px.bar(classes, x="Events", y="Object", orientation="h",
                         title="Object classes in recorded events",
-                        color_discrete_sequence=["#e8b33f"])
+                        color_discrete_sequence=["#ff9e4a"])
         st.plotly_chart(_style(figure, height=260), width="stretch")

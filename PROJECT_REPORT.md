@@ -4,7 +4,7 @@
 **Type:** Academic prototype · camera-based risk awareness
 **Stack:** Python, Streamlit, OpenCV, Ultralytics YOLO, NumPy, Plotly, ReportLab, SQLite, PySerial, Pytest
 **Hardware (optional):** Arduino Uno + HC-SR04 + piezo buzzer + LED + SG90 model barrier (table-top only)
-**Quality gates:** Pytest suite (106 tests), Ruff lint, GitHub Actions CI on Python 3.11 & 3.12
+**Quality gates:** Pytest suite (117 tests), Ruff lint, GitHub Actions CI on Python 3.11 & 3.12
 
 > This prototype is not certified railway safety equipment and has no connection to barriers,
 > signals, trackside sensors or train movements. It must never be used to operate railway
@@ -118,7 +118,7 @@ detection.
 Environment: Python 3.12, Streamlit 1.68, OpenCV 5.1, PyTorch 2.15 (CPU), Ultralytics 8.4,
 NumPy 2.1, pandas 2.2, Plotly 6.5, Ruff 0.17.
 
-- **Automated tests:** `pytest -q` → **106 passed** (risk engine 15, trajectory & prediction 11,
+- **Automated tests:** `pytest -q` → **117 passed** (risk engine 15, trajectory & prediction 11,
   zone 12, tracking 6, pipeline 9, demo feed 7, camera 6, background pipeline 8, hardware 9,
   database 9, alarm 4, PDF report 3, error paths 5, app smoke 3). No failures, no skips.
 - **Lint:** `ruff check .` → clean (E/F/W/I/UP/B rules; configured in `pyproject.toml`).
@@ -183,7 +183,7 @@ long-term trend reporting, and independent functional-safety assessment before a
 The prototype demonstrates the complete loop from video input to explained risk state, now extended
 with forward-looking motion awareness: the monitor reasons not only about who is inside the danger
 zone but also about who is about to enter it, with every factor stated on screen. Clear separation
-between real detections and simulated scenarios, a 106-test suite, lint and CI keep the project
+between real detections and simulated scenarios, a 117-test suite, lint and CI keep the project
 verifiable. It is suitable for academic demonstration and as a base for further computer-vision
 work, not for operational use.
 

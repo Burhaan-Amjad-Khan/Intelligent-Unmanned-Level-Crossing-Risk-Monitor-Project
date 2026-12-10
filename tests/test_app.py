@@ -15,7 +15,7 @@ def app(tmp_path, monkeypatch):
 def test_app_loads_without_exceptions(app):
     app.run()
     assert not app.exception
-    assert app.radio[0].value == "Monitor"
+    assert app.radio[0].value == "Mission monitor"
 
 
 def test_default_source_is_the_demo_scene(app):
@@ -25,6 +25,15 @@ def test_default_source_is_the_demo_scene(app):
 
 def test_navigation_pages_render(app):
     app.run()
-    for page in ("History & analytics", "About", "Monitor"):
+    for page in ("Events & analytics", "Project dossier", "Mission monitor"):
         app.radio[0].set_value(page).run()
         assert not app.exception
+
+
+def test_monitor_page_shows_3d_twin_and_risk_trace(app):
+    app.run()
+    html_blocks = [block.value for block in app.markdown
+                   if isinstance(block.value, str)]
+    assert any("section-label" in block and "digital twin" in block
+               for block in html_blocks)
+    assert not app.exception
