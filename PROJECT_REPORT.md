@@ -96,6 +96,19 @@ detection.
   KPI grid, object table, styled navigation) rather than default Streamlit styling.
 - Live video sources: webcam, uploaded clip (paced to the clip's FPS by frame skipping, loops) and
   the generated demo scene, all through one tested pipeline.
+- **v2.2 video pipeline:** uploaded clips play at their true frame rate while analysis is capped
+  at 12 fps on downscaled frames (dedicated reader and worker threads with a drop-oldest queue),
+  so 4K phone footage stays smooth on a laptop; a bundled sample crossing clip runs with one
+  click; when PyTorch is blocked (e.g. Windows Smart App Control) the app falls back to OpenCV
+  motion analysis, labelled honestly in the interface.
+- **Advanced 3D crossing twin:** metre-scale scene with rails and sleepers, boom barriers that
+  track the live risk state, a signal head, a camera tower with field-of-view wedge, class-shaped
+  vehicle bodies with motion trails and ETA rays, a schematic train pass-through and four camera
+  presets.
+- **Hardware bench node:** Arduino Nano firmware, wiring guide and serial protocol spec for the
+  approach-sensor build (HC-SR04 rangefinder, two IR break-beam sensors, buzzer, status LEDs,
+  barrier switch) — the node feeds the approach input and mirrors the risk state on its LEDs and
+  buzzer.
 - Time-to-zone forecasting with ETA arrows, an approaching KPI tile and object-table column.
 - Danger-zone editing three ways: presets, normalized typed points, and an interactive
   click-to-pick editor on a reference frame (with graceful fallback when the picker package is not

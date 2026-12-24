@@ -5,7 +5,7 @@
 ![CI](https://github.com/Burhaan-Amjad-Khan/Intelligent-Unmanned-Level-Crossing-Risk-Monitor-Project/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![Lint](https://img.shields.io/badge/lint-ruff-informational)
-![Tests](https://img.shields.io/badge/tests-143%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-144%20passing-brightgreen)
 ![License](https://img.shields.io/badge/use-educational%20only-orange)
 
 > **Safety notice.** This is an educational computer-vision prototype. It is **not** certified railway
@@ -94,8 +94,9 @@ flowchart LR
 - Records risk states and zone entry/exit events in **SQLite**, with filters, search, CSV + PDF
   export and Plotly analytics.
 - Plays an optional, rate-limited **audible warning** for HIGH RISK (mutable at any time).
-- Optionally reads an **Arduino approach-sensor node** (HC-SR04 + buzzer + LED + model barrier) over
-  USB serial and mirrors the risk state back to the hardware. See [hardware/README.md](hardware/README.md).
+- Optionally reads an **Arduino Nano approach-sensor node** (HC-SR04, two IR break-beam sensors,
+  barrier switch, buzzer, three status LEDs) over USB serial and mirrors the risk state back to
+  the hardware. See [hardware/README.md](hardware/README.md).
 - Ships with **generated demo scenes** (traffic, stalled vehicle, pedestrian, simulated train
   approach, blocked crossing, recovery) so the full pipeline can be demonstrated with no camera,
   no video file and no model download.
@@ -154,8 +155,8 @@ The app opens at <http://localhost:8501>. macOS/Linux: use `python3 -m venv .ven
    - *Video file* accepts MP4/AVI/MOV/MKV/WEBM, loops automatically and runs real YOLO detection.
    - *Webcam* opens the local camera by index (hidden on hosted runtimes).
 2. Optional: under **Approach sensor · hardware**, tick *Use sensor for approach input*, choose the
-   serial port and press **Connect sensor node**. The node then drives the approach input and the
-   buzzer/LED/model barrier follow the risk state (setup: [hardware/README.md](hardware/README.md)).
+   serial port and press **Connect sensor node**. The node then drives the approach input and its
+   status LEDs and buzzer follow the risk state (setup: [hardware/README.md](hardware/README.md)).
 3. Edit the **danger zone**: pick a preset, type normalized points
    (`0.30,0.40; 0.70,0.40; 0.90,0.94; 0.10,0.94`), or open *Pick points by clicking* and click the
    corners directly on the reference frame, then press **Apply zone**.

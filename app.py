@@ -856,7 +856,10 @@ def render_about():
             "<ol>"
             "<li>A frame arrives from a webcam, an uploaded clip, or the generated demo scene.</li>"
             "<li>YOLO detects person, bicycle, car, motorcycle, bus and truck "
-            "(nano model, CPU friendly).</li>"
+            "(nano model, CPU friendly). If the model cannot run on the machine — for "
+            "example Windows Smart App Control blocking PyTorch — an OpenCV motion-analysis "
+            "fallback keeps the pipeline alive and is honestly labelled in the "
+            "interface.</li>"
             "<li>An IoU tracker keeps a stable ID per road user across frames and logs its "
             "ground-point path.</li>"
             "<li>The ground contact point of each box is tested against the zone polygon.</li>"
@@ -894,15 +897,22 @@ def render_about():
             '<div class="spec"><b>Forecast</b><span>5 s time-to-zone ETA per track</span></div>'
             '<div class="spec"><b>Tracking</b><span>IoU tracker · ground-point history</span></div>'
             '<div class="spec"><b>Storage</b><span>SQLite event log · CSV / PDF export</span></div>'
-            '<div class="spec"><b>Hardware</b><span>Arduino + HC-SR04 bench node</span></div>'
+            '<div class="spec"><b>Hardware</b><span>Arduino Nano · HC-SR04 · 2× IR · '
+            'buzzer · LEDs</span></div>'
             '<div class="spec"><b>Runtime</b><span>Python 3.11+ · OpenCV · Streamlit</span></div>'
             "</div>"
             "<h4>Hardware option</h4>"
-            "<p>A table-top sensor node (Arduino + HC-SR04 + buzzer + LED + optional servo "
-            "barrier) sends JSON over serial. The app uses it as the approach input for live "
-            "camera analysis and mirrors the risk state back to the node. The sketch, wiring "
-            "table and troubleshooting live in <code>hardware/README.md</code>. It is a bench "
-            "model, never real railway equipment.</p>"
+            "<p>A table-top sensor node built around an <b>Arduino Nano</b> — HC-SR04 "
+            "approach rangefinder, two IR break-beam sensors (arrive / exit), a buzzer, "
+            "green / amber / red status LEDs and a barrier-arm switch — streams JSON "
+            "telemetry over USB at 115200 baud. The app uses it as the approach input for "
+            "any source and mirrors the live risk state back to the node: SAFE lights the "
+            "green LED, CAUTION slow-beeps the amber, HIGH RISK sounds the horn and blinks "
+            "the red. The firmware is <code>hardware/firmware/level_crossing_nano.ino</code>; "
+            "the wiring table with resistor values and the bench test plan live in "
+            "<code>hardware/WIRING.md</code>, and the serial protocol in "
+            "<code>hardware/PROTOCOL.md</code>. It is a bench model, never real railway "
+            "equipment.</p>"
             "<h4>Danger-zone editing</h4>"
             "<p>Choose a preset, type normalized polygon points, or expand <i>Pick points by "
             "clicking</i> and click corners directly on a reference frame — useful for "

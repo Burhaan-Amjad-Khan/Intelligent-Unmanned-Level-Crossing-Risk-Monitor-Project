@@ -1,116 +1,101 @@
-# Hardware — bench approach-sensor node
+# Hardware — bench approach-sensor node (Arduino Nano)
 
-The software runs perfectly without hardware. This optional node adds a **physical approach input**
-and a **physical warning** (buzzer, LED, model barrier) for a competition demonstration.
+The software runs perfectly without hardware. This optional node adds a **physical approach
+input** and a **physical warning output** (three status LEDs + buzzer) for a competition
+demonstration — built from exactly the parts in the project kit.
 
-> **Table-top model only.** This is a bench prototype built from hobby parts. It is **not** railway
-> equipment, it is not fail-safe, and it must never be wired to real barriers, signals, track
-> circuits or trains. The barrier it moves is a 3D-printed or cardboard model arm on your desk.
+> **Table-top model only.** This is a bench prototype built from hobby parts. It is **not**
+> railway equipment, it is not fail-safe, and it must never be wired to real barriers, signals,
+> track circuits or trains.
 
 ## What it does
 
 ```
-HC-SR04 ──► Arduino ──USB serial JSON──► Streamlit app
-   ▲                                        │
-   │                                        ▼
-buzzer / LED / model barrier ◄── {"cmd":"alert","level":"HIGH RISK"}
+ HC-SR04 ─┐
+ IR beam 1 ├─► Arduino Nano ──USB serial JSON (115200)──► Streamlit app
+ IR beam 2 │        ▲                                        │
+ barrier SW┘        │                                        ▼
+            status LEDs ◄── {"cmd":"alert","level":"HIGH RISK"} ─┘
+            + buzzer
 ```
 
-1. The ultrasonic sensor watches the model track.
-2. When a model train (or your hand) comes within the threshold, the node reports `approach: true`.
+1. The HC-SR04 watches the approach; the two IR break-beam sensors sit on either side of the
+   model crossing; the barrier switch reports the arm position.
+2. Breaking IR beam 1 (arrive) — or a distance below 180 cm — latches `approach: true`; beam 2
+   (exit) clears it. A 45 s safety timeout unlatches it regardless.
 3. The app combines that with camera detections: a road user inside the danger zone **and** an
    approach becomes **HIGH RISK**.
-4. The app sends the risk level back; the node sounds the buzzer, lights the LED and lowers the
-   model barrier until the crossing is clear.
+4. The app sends the risk level back: **SAFE** lights the green LED, **CAUTION** slow-beeps the
+   amber LED, **HIGH RISK** blinks the red LED with an urgent horn pattern.
 
-The sensor is a proximity switch, not a train detector: it does not measure speed, direction,
-arrival time or a real train. Everything it contributes is labelled "hardware sensor" in the UI.
+The node is a proximity/beam switch, not a train detector: it does not measure speed, direction
+or arrival time. Everything it contributes is labelled "hardware sensor" in the UI.
 
-## Bill of materials
+## Bill of materials (project kit)
 
-| # | Part | Notes | Approx. price (INR) |
+| # | Part | Qty | Notes |
 | --- | --- | --- | --- |
-| 1 | Arduino Uno R3 (or Nano) | Any 5 V board with USB serial works | 350–600 |
-| 2 | HC-SR04 ultrasonic sensor | 2–400 cm range, 5 V | 80–120 |
-| 3 | SG90 micro servo | Model barrier arm only | 120–180 |
-| 4 | Piezo buzzer (active or passive) | Passive works with `tone()` | 30–60 |
-| 5 | Red LED + 220 Ω resistor | Warning lamp | 10 |
-| 6 | Breadboard + jumper wires | Half-size is enough | 150 |
-| 7 | USB cable (data, not charge-only) | Arduino to laptop | 100 |
-| 8 | Cardboard / 3D-printed barrier arm | 12–15 cm, mount on the servo horn | — |
-| 9 | Model train + oval track (optional) | Any toy train for the demo | 500+ |
+| 1 | Arduino Nano (ATmega328P) | 1 | Any 5 V Uno/Nano clone works |
+| 2 | HC-SR04 ultrasonic sensor | 1 | Approach distance, 2–400 cm |
+| 3 | IR obstacle module (LM393) | 2 | One per track side, open-collector output |
+| 4 | Reed switch or micro switch ("SW") | 1 | Barrier-arm position |
+| 5 | Active buzzer 5 V | 1 | Driven via 2N2222/BC547 transistor stage |
+| 6 | LED 5 mm — green / amber / red | 1 each | SAFE / CAUTION / HIGH RISK indicators |
+| 7 | Resistor 220 Ω (red-red-brown) | 3 | One per LED |
+| 8 | Resistor 1 kΩ + 10 kΩ | 1 each | Buzzer transistor base + pull-down |
+| 9 | Breadboard + jumper wires | — | Half-size is enough |
+| 10 | USB cable (data, not charge-only) | 1 | Powers the node and carries the link |
 
-Total without the toy train: roughly **₹900–1,300**.
+Approximate cost without the model train: **₹600–1,000**.
 
-## Wiring
+## Pin map (summary)
 
-| Component | Component pin | Arduino pin |
-| --- | --- | --- |
-| HC-SR04 | VCC | 5V |
-| HC-SR04 | GND | GND |
-| HC-SR04 | TRIG | D9 |
-| HC-SR04 | ECHO | D10 |
-| Buzzer | + | D8 |
-| Buzzer | − | GND |
-| LED | anode (long leg) | D7 → 220 Ω → LED |
-| LED | cathode | GND |
-| SG90 servo | signal (orange) | D6 |
-| SG90 servo | VCC (red) | 5V (external 5 V supply recommended) |
-| SG90 servo | GND (brown) | GND |
+| Nano pin | Connects to |
+| --- | --- |
+| D7 / D8 | HC-SR04 TRIG / ECHO |
+| D2 / D3 | IR module 1 (arrive) / IR module 2 (exit) |
+| D4 | Barrier switch → GND (internal pull-up used) |
+| D5 | Buzzer transistor base via 1 kΩ (10 kΩ to GND) |
+| D9 / D10 / D11 | Green / amber / red LED via 220 Ω |
+| 5V / GND | All module VCC / GND rails |
 
-If the servo twitches or the board resets, power the servo from a separate 5 V supply and connect
-the grounds together. USB alone can struggle with a stalled servo.
+**Full wiring detail — transistor stage, IR potentiometer adjustment, mounting positions,
+power notes, assembly order and the bench test checklist: [WIRING.md](WIRING.md).**
 
 ## Firmware
 
-1. Install the **Arduino IDE** and open
-   `hardware/arduino/level_crossing_node/level_crossing_node.ino`.
-2. Select **Tools → Board → Arduino Uno** and the correct port.
-3. Upload, then open **Tools → Serial Monitor** at **115200 baud**. You should see one JSON line
-   roughly every 100 ms:
+1. Install the **Arduino IDE** and open `hardware/firmware/level_crossing_nano.ino`.
+2. Select **Tools → Board → Arduino Nano** (clones: **Processor → ATmega328P**; if upload fails,
+   try *Bootloader: Old bootloader*) and the correct port.
+3. Upload, then open **Tools → Serial Monitor** at **115200 baud**. One JSON line ≈8×/second:
    ```json
-   {"type":"state","distance_cm":148.3,"approach":false,"barrier":"open"}
+   {"approach":false,"distance_cm":null,"barrier":"open","ir1":0,"ir2":0,"voltage_ok":true}
    ```
-4. Move your hand towards the sensor: `approach` flips to `true` below 120 cm.
+4. Wave a hand within 180 cm of the HC-SR04: `approach` flips to `true`. Break IR beam 1 with a
+   piece of cardboard: it latches too; beam 2 clears it.
 5. **Close the Serial Monitor** before connecting from the app — only one program can own the port.
 
-Configuration lives at the top of the sketch: `THRESHOLD_CM` (default 120), `SAMPLE_MS` (100),
-`USE_MODEL_BARRIER` (set `false` when no servo is fitted).
+Line-by-line protocol reference: [PROTOCOL.md](PROTOCOL.md).
 
 ## Connecting it to the app
 
-1. Plug the Arduino in and start the app: `streamlit run app.py`.
+1. Plug the Nano in and start the app: `streamlit run app.py` (or double-click `run.bat`).
 2. Sidebar → **Approach sensor · hardware** → tick **Use sensor for approach input**.
 3. Pick the port (`COM3`, `COM4`, … on Windows; `/dev/ttyUSB0` or `/dev/ttyACM0` on Linux/macOS).
 4. Press **Connect sensor node**. The sidebar shows the live distance and the approach flag.
-5. Choose **Webcam** or **Video file** as the video source and press **Start**.
-   The top bar and telemetry strip show `sensor connected`, and the risk card now includes the
-   factor *"Train-approach input is active (hardware sensor)"*.
-6. The node buzzes, lights the LED and lowers the model barrier on HIGH RISK; it clears when the
-   crossing is safe or when you press **Stop**.
-
-You can also run the **demo scene** with the node connected: camera detections stay simulated, but
-the physical buzzer and barrier still demonstrate the alert path.
-
-### Serial protocol
-
-| Direction | Message |
-| --- | --- |
-| node → app | `{"type":"state","distance_cm":148.3,"approach":false,"barrier":"open"}` |
-| app → node | `{"cmd":"alert","level":"HIGH RISK"}` |
-| app → node | `{"cmd":"alert","level":"CAUTION"}` |
-| app → node | `{"cmd":"alert","level":"SAFE"}` |
-
-The parser ignores unknown, partial or non-JSON lines (boot messages, debug prints), and marks the
-sensor as unavailable if no reading arrives for 2 seconds.
+5. Choose **Webcam**, **Video file** or the **demo scene** as the source and press **Start**.
+   The top bar shows `sensor connected`, and the risk card includes the factor
+   *"Train-approach input is active (hardware sensor)"*.
+6. The node's LEDs and buzzer mirror every risk-state change; they clear on **SAFE** or **Stop**.
 
 ## Demonstration script with hardware
 
-1. Place the model track across the desk, camera looking along the road/approach area.
-2. Put a toy car (or a person figure) inside the painted danger zone: app → **CAUTION**.
-3. Slide the model train towards the sensor: distance drops, `approach` becomes true, app → **HIGH
-   RISK**, buzzer + LED + barrier respond.
-4. Remove the train and the car: the node clears, the app returns to **SAFE**, the barrier rises.
+1. Place the model track across the desk, camera looking along the road/approach area; mount the
+   two IR beams on either side of the crossing and the HC-SR04 facing the approach line.
+2. Put a toy car inside the painted danger zone: app → **CAUTION** (amber LED, slow beep).
+3. Slide the model train towards the sensor: distance drops, `approach` latches, app →
+   **HIGH RISK** — red LED blinks, horn sounds.
+4. Remove the train and the car (or break beam 2): the node clears, the app returns to **SAFE**.
 5. Open **History & analytics** and show the recorded sequence, now tagged
    `Live camera + sensor`.
 
@@ -122,16 +107,28 @@ sensor as unavailable if no reading arrives for 2 seconds.
 | `Permission denied: '/dev/ttyUSB0'` | `sudo usermod -aG dialout $USER`, then log out and back in. |
 | No ports listed | Charge-only USB cable, missing CH340/CP210x driver, or the board is not powered. |
 | Distance always reads `null` | Check TRIG/ECHO wiring and 5 V supply; the HC-SR04 needs a clean 5 V. |
-| Values jump around | Normal for ultrasonic sensors on soft targets. Keep the sensor perpendicular to the model train and add a 20 ms gap between readings. |
-| Servo jitters and the board resets | Power the servo from a separate 5 V supply, common ground, and keep the arm light. |
+| Approach never triggers | IR potentiometer misadjusted — see WIRING.md §3.2; check the `ir1`/`ir2` debug fields. |
+| Buzzer silent on HIGH RISK | Transistor stage not per WIRING.md §3.1, or buzzer polarity reversed. |
+| `voltage_ok: false` in telemetry | 5 V rail sagging below 4.6 V — shorten wires, power externally. |
+| Values jump around | Normal for ultrasonic sensors on soft targets; the sketch median-filters 3 pings. |
 | `pyserial is not installed` | `pip install pyserial` (already in `requirements.txt`). |
 | App shows "sensor idle" | Tick **Use sensor for approach input** and press **Connect sensor node**. |
+
+## Design notes
+
+- One canonical firmware ships with the project: `firmware/level_crossing_nano.ino`. An earlier
+  servo-barrier variant was removed to keep a single, unambiguous wiring guide; a servo-driven
+  model barrier remains a straightforward extension (drive an SG90 from the alert handler).
+- The firmware is non-blocking (no `delay()` in the loop), debounces the IR/switch inputs,
+  median-filters the distance and latches the approach with hysteresis and a 45 s timeout.
 
 ## Safety and honesty
 
 - No connection to real railway infrastructure of any kind.
-- The approach signal is a hobby proximity measurement, not a certified train-detection system.
-- The model barrier is a servo arm; the software must never be used to command a real barrier.
+- The approach signal is a hobby proximity/beam measurement, not a certified train-detection
+  system.
+- The LEDs and buzzer are indicators only; the software must never be used to command a real
+  barrier.
 - For a real crossing product you would need approved sensors, redundancy, fail-safe logic,
   cybersecurity review and independent railway safety certification. This project is an
   educational prototype.

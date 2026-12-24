@@ -140,8 +140,10 @@ Privacy: frames stay in memory on your machine; only event metadata is stored.
 
 ### Optional Arduino + HC-SR04 approach sensor
 
-See `hardware/README.md` for the wiring and the Arduino sketch. Then plug the
-board in, sidebar → **Hardware sensor** → pick the serial port → **Start**.
+See `hardware/WIRING.md` for the full wiring table (resistor values, pin map, bench
+test plan) and `hardware/PROTOCOL.md` for the serial protocol; the firmware sketch is
+`hardware/firmware/level_crossing_nano.ino`. Then plug the board in, sidebar →
+**Hardware sensor** → pick the serial port → **Start**.
 This is a bench demonstration node, never real railway equipment.
 
 ---
