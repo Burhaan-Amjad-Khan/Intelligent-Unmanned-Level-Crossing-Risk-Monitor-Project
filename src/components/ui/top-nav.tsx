@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 const links = [
   { href: "/", label: "Overview" },
+  { href: "/command", label: "Command Center" },
   { href: "/live", label: "Live Monitor" },
   { href: "/analytics", label: "Analytics" },
   { href: "/alerts", label: "Alert Log" },
@@ -27,7 +28,7 @@ export function TopNav() {
             </span>
           </span>
         </Link>
-        <nav className="hidden items-center gap-1 md:flex">
+        <nav className="hidden items-center gap-1 lg:flex">
           {links.map((l) => {
             const active = pathname === l.href;
             return (
@@ -45,7 +46,7 @@ export function TopNav() {
             );
           })}
         </nav>
-        <div className="flex items-center gap-2 md:hidden">
+        <div className="flex items-center gap-2 lg:hidden">
           <MobileMenu />
         </div>
       </div>
