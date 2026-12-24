@@ -5,7 +5,7 @@
 ![CI](https://github.com/Burhaan-Amjad-Khan/Intelligent-Unmanned-Level-Crossing-Risk-Monitor-Project/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![Lint](https://img.shields.io/badge/lint-ruff-informational)
-![Tests](https://img.shields.io/badge/tests-142%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-143%20passing-brightgreen)
 ![License](https://img.shields.io/badge/use-educational%20only-orange)
 
 > **Safety notice.** This is an educational computer-vision prototype. It is **not** certified railway
