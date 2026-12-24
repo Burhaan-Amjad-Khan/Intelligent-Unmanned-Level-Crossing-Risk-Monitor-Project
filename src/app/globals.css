@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #05070c;
+  --panel: #0b111d;
+  --panel-2: #101a2c;
+  --line: #1d2940;
+  --text: #e2e8f0;
+  --muted: #64748b;
+  --accent: #38bdf8;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  background-image:
+    radial-gradient(1200px 500px at 20% -10%, rgba(56, 189, 248, 0.08), transparent),
+    radial-gradient(900px 420px at 90% 0%, rgba(129, 140, 248, 0.06), transparent);
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+
+.stat-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+::selection {
+  background: rgba(56, 189, 248, 0.35);
+}
+
+/* Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
