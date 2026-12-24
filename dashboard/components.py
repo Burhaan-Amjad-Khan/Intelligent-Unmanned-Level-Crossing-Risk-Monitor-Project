@@ -68,3 +68,19 @@ _VIEW_CAMERA = {
     "Driver POV": dict(eye=dict(x=0.0, y=0.17, z=-0.3), center=dict(x=0, y=0.0, z=0.85),
                        up=dict(x=0, y=1, z=0)),
 }
+
+
+def _chip(label: str, tone: str = "") -> str:
+    return f'<span class="chip {tone}"><i></i>{html.escape(str(label))}</span>'
+
+
+def topbar(chips=()) -> None:
+    chip_html = "".join(_chip(label, tone) for label, tone in chips)
+    st.markdown(
+        '<div class="missionbar"><div class="mb-left"><div class="mb-emblem">LC</div>'
+        '<div><div class="mb-title">Intelligent Unmanned <em>Level-Crossing</em> Risk Monitor</div>'
+        f'<div class="mb-meta">{PROJECT_ID} · camera-based risk awareness · demo prototype</div>'
+        f"</div></div>"
+        f'<div class="mb-right">{chip_html}</div></div>',
+        unsafe_allow_html=True,
+    )
