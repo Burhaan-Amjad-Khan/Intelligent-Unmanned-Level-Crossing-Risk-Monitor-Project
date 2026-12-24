@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { pointInPolygon } from "../../lib/engine/types";
+import { pointInPolygon } from "../lib/engine/types";
 
 describe("smoke via push_files", () => {
   it("works", () => {

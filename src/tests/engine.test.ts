@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { ObjectTracker } from "../../lib/engine/tracker";
-import { RiskEngine, DEMO_ZONE } from "../../lib/engine/risk-engine";
-import { pointInPolygon, bboxFootPoint, DEFAULT_ENGINE_CONFIG } from "../../lib/engine/types";
+import { ObjectTracker } from "../lib/engine/tracker";
+import { RiskEngine, DEMO_ZONE } from "../lib/engine/risk-engine";
+import { pointInPolygon, bboxFootPoint, DEFAULT_ENGINE_CONFIG } from "../lib/engine/types";
 
 const NOW = 10_000;
 

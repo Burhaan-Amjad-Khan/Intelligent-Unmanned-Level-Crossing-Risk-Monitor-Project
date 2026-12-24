@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { CrossingEvent, RiskLevel } from "../../lib/engine/types";
+import type { CrossingEvent, RiskLevel } from "../../../lib/engine/types";
 
 interface Store { events: CrossingEvent[] }
 declare global { var __sentinelStore: Store | undefined; }
