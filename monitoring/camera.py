@@ -89,6 +89,9 @@ class VideoSource:
             self._last_read = time.monotonic()
             return True, frame
         if self.is_file and self.loop:
+            # Some decoders return a bad frame right after an absolute seek; retry the
+            # read before deciding the clip is over, and re-open the file if the seek
+            # itself failed (uploaded clips occasionally land in a broken decode state).
             self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
             self.loops += 1
             ok, frame = self.capture.read()
@@ -96,6 +99,14 @@ class VideoSource:
                 self.frames += 1
                 self._last_read = time.monotonic()
                 return True, frame
+            if self.capture.get(cv2.CAP_PROP_POS_FRAMES) <= 0 and self.path:
+                path = self.path
+                if self.open(path, loop=True):
+                    ok, frame = self.capture.read()
+                    if ok:
+                        self.frames += 1
+                        self._last_read = time.monotonic()
+                        return True, frame
         self.description = (
             "End of video reached." if self.is_file else "The webcam stopped returning frames."
         )
