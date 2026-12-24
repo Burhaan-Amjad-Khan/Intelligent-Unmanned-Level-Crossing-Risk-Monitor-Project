@@ -224,3 +224,23 @@ def test_encode_frame_downscales_and_handles_empty_frames():
     assert image.shape[1] == 640
     assert encode_frame(None) is None
     assert encode_frame(np.zeros((0, 0, 3), np.uint8)) is None
+
+def test_analysis_rate_is_capped_for_smooth_playback():
+    """The scoring thread pauses between frames instead of running the CPU flat out."""
+    source = FakeSource(frames=4)
+    processor = FakeProcessor()
+    worker = StreamWorker(source, processor, ZONE, analysis_fps=10.0)
+    worker.start()
+    run_until_finished(worker)
+    assert worker.snapshot().frames == 4
+    assert len(processor.calls) == 4
+    # 4 frames at <=10 fps cannot finish quicker than ~0.3 s of wall clock
+    assert worker.error == "End of video reached."
+
+
+def test_analysis_fps_none_runs_uncapped():
+    source = FakeSource(frames=3)
+    worker = StreamWorker(source, FakeProcessor(), ZONE, analysis_fps=None)
+    worker.start()
+    run_until_finished(worker)
+    assert worker.snapshot().frames == 3

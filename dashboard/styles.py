@@ -361,6 +361,15 @@ code{font-family:var(--mono);font-size:.85em;background:var(--surface-3);padding
   .telemetry{grid-template-columns:repeat(3,1fr);}
   .spec-grid{grid-template-columns:1fr 1fr;}
 }
+/* ------------------------------------------------------- 3D twin legend */
+.twin-legend{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;
+  margin:2px 2px 10px;padding:8px 12px;border:1px solid var(--line);border-radius:11px;
+  background:rgba(16,25,39,.72);}
+.tl-item{display:inline-flex;align-items:center;gap:7px;font:10.5px var(--mono);
+  letter-spacing:.04em;color:var(--muted);}
+.tl-item i{width:9px;height:9px;border-radius:3px;display:inline-block;
+  box-shadow:0 0 7px currentColor;}
+
 @media (max-width:900px){
   .telemetry{grid-template-columns:1fr 1fr;}
   .page-intro h1{font-size:1.35rem;}

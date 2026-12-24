@@ -60,10 +60,12 @@ from dashboard.components import (
 from dashboard.styles import inject_css
 from database.db_manager import DatabaseManager
 from detection.detector import YOLODetector
+from detection.fallback_detector import MotionAnalyzer
 from detection.object_tracker import IouTracker
 from hardware.serial_link import HardwareLink, available_ports
 from monitoring.camera import VideoSource
 from monitoring.danger_zone import parse_zone, zone_preview
+from monitoring.sample_clip import sample_clip_path
 from monitoring.stream_worker import StreamWorker, encode_frame
 from monitoring.video_processor import VideoProcessor
 from risk_engine.risk_calculator import RiskCalculator
@@ -159,7 +161,19 @@ with st.sidebar:
         st.caption(SCENARIOS[scenario_name].brief)
     elif mode == "Video file":
         upload = st.file_uploader("Upload a video", type=["mp4", "avi", "mov", "mkv", "webm"])
-        st.caption("MP4 / AVI / MOV / MKV / WEBM. Playback loops and runs real YOLO detection.")
+        sample = sample_clip_path()
+        if st.button("Use built-in sample clip", width="stretch", disabled=sample is None,
+                     help="Plays the level-crossing camera footage bundled with the project "
+                          "(a real 4K crossing clip, analysed at reduced resolution)."):
+            state.use_sample_clip = True
+            st.rerun()
+        if upload is not None:
+            state.use_sample_clip = False
+        if state.get("use_sample_clip") and sample is not None:
+            st.caption("Built-in sample clip selected — press Start.")
+        st.caption("MP4 / AVI / MOV / MKV / WEBM · plays as a loop with real analysis. "
+                   "4K clips are downscaled automatically and scored at up to 12 fps, "
+                   "so playback stays smooth even on a laptop.")
     else:
         cam_index = st.number_input("Camera index", min_value=0, max_value=10, value=0, step=1)
 
@@ -168,6 +182,9 @@ with st.sidebar:
     if not mode.startswith("Demo"):
         if detector.ready:
             st.caption(f"YOLO {MODEL_NAME} loaded · {detector.status}")
+        elif state.get("analyzer_kind") == "motion":
+            st.caption("Motion fallback active — OpenCV analysis is running because "
+                       "YOLO could not start. Details under Start.")
         elif st.button("Load YOLO model", width="stretch",
                        help="Downloads the nano weights on first use."):
             with st.spinner("Loading YOLO weights…"):
@@ -307,6 +324,13 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
                    upload, cam_index, source_signature):
     demo = mode.startswith("Demo")
     source_short = "Demo scene" if demo else ("Webcam" if mode == "Webcam" else "Video file")
+    if demo:
+        model_chip_value, model_chip_tone = "simulated feed", "warn"
+    elif st.session_state.get("analyzer_kind") == "motion":
+        model_chip_value, model_chip_tone = "motion fallback · OpenCV", "warn"
+    else:
+        model_chip_value = f"yolo11n · {detector.status}"
+        model_chip_tone = "ok" if detector.ready else "warn"
     page_intro(
         "Mission monitor",
         "Annotated frames, danger-zone occupancy, a 5 s approach forecast and an explained "
@@ -314,8 +338,7 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
     )
     telemetry([
         ("Source", source_short, "" if demo else "info"),
-        ("Model", "simulated feed" if demo else f"yolo11n · {detector.status}",
-         "warn" if demo else ("ok" if detector.ready else "warn")),
+        ("Model", model_chip_value, model_chip_tone),
         ("Approach sensor", "connected" if link.connected else "not connected",
          "ok" if link.connected else ""),
         ("Danger zone", f"{len(zone)} points" + (" · picked" if state.custom_zone else ""),
@@ -359,6 +382,7 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             st.session_state.monitor = DemoFeed(scenario_name)
             st.session_state.processor = VideoProcessor(
                 detector=detector, tracker=IouTracker(), calculator=calculator)
+            st.session_state.analyzer_kind = "simulated"
             st.session_state.source_key = source_signature
             st.session_state.running = True
             st.session_state.last_frame = None
@@ -369,22 +393,34 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
 
         source = VideoSource()
         if mode == "Video file":
-            if upload is None:
-                st.session_state.notice = "Choose a video file in the sidebar before starting."
+            path = None
+            if upload is not None:
+                suffix = Path(upload.name).suffix.lower() or ".mp4"
+                target = Path(tempfile.gettempdir()) / f"crossing_{uuid.uuid4().hex[:10]}{suffix}"
+                try:
+                    target.write_bytes(upload.getvalue())
+                    st.session_state.temp_path = str(target)
+                    path = str(target)
+                except OSError as exc:
+                    st.session_state.notice = f"Could not save the uploaded clip: {exc}"
+                    return
+                st.session_state.source_name = upload.name
+            elif st.session_state.get("use_sample_clip"):
+                sample = sample_clip_path()
+                if sample is None:
+                    st.session_state.notice = ("The built-in sample clip is not available "
+                                               "in this copy of the project.")
+                    return
+                path = str(sample)
+                st.session_state.source_name = "built-in sample clip"
+            else:
+                st.session_state.notice = ("Choose a video file in the sidebar — or press "
+                                           "“Use built-in sample clip” — before starting.")
                 return
-            suffix = Path(upload.name).suffix.lower() or ".mp4"
-            target = Path(tempfile.gettempdir()) / f"crossing_{uuid.uuid4().hex[:10]}{suffix}"
-            try:
-                target.write_bytes(upload.getvalue())
-                st.session_state.temp_path = str(target)
-            except OSError as exc:
-                st.session_state.notice = f"Could not save the uploaded clip: {exc}"
-                return
-            if not source.open(str(target)):
+            if not source.open(path):
                 st.session_state.notice = source.description
                 return
-            source.description = f"Playing {upload.name}"
-            st.session_state.source_name = upload.name
+            source.description = f"Playing {st.session_state.source_name}"
             source_label = "LIVE YOLO (REAL VIDEO)"
         else:
             if not source.open(int(cam_index)):
@@ -394,10 +430,20 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             source_label = "LIVE YOLO (REAL CAMERA)"
 
         with st.spinner("Loading YOLO weights (the first run downloads the model)…"):
-            if not detector.load():
-                source.release()
-                st.session_state.notice = detector.error
-                return
+            analyser = detector if detector.load() else None
+        if analyser is None:
+            # Torch blocked (WinError 4551), missing weights, no download — the session
+            # still works: OpenCV motion analysis feeds the same pipeline instead.
+            analyser = MotionAnalyzer()
+            st.session_state.analyzer_kind = "motion"
+            st.session_state.notice = (
+                "YOLO could not start on this machine, so the app switched to motion-based "
+                "fallback analysis: moving road users are boxed and tracked with OpenCV, "
+                "classes are size-based estimates and parked objects are not seen."
+                f"{detector.error or ''}"
+            )
+        else:
+            st.session_state.analyzer_kind = "yolo"
 
         use_sensor = bool(st.session_state.get("use_hardware"))
 
@@ -410,7 +456,7 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
                 return False, "NO TRAIN FEED", reading
             return bool(reading.approach), "HARDWARE SENSOR", reading
 
-        processor = VideoProcessor(detector=detector, tracker=IouTracker(),
+        processor = VideoProcessor(detector=analyser, tracker=IouTracker(),
                                    calculator=calculator)
         worker = StreamWorker(source, processor, zone, confidence=confidence,
                               source_label=source_label, approach_provider=approach_provider)
@@ -555,8 +601,12 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
         distance = (f" ({sensor.distance_cm:.0f} cm)" if sensor and sensor.distance_cm is not None
                     and st.session_state.get("use_hardware") else "")
         frames = "uploaded video file" if mode == "Video file" else "live webcam"
+        if st.session_state.get("analyzer_kind") == "motion":
+            detections = "motion fallback (OpenCV, not a neural model)"
+        else:
+            detections = "genuine YOLO output"
         return [f"Frames: {frames}",
-                "Detections: genuine YOLO output",
+                f"Detections: {detections}",
                 f"Approach: {sensor_text}{distance}"]
 
     if st.session_state.running and st.session_state.source_key != source_signature:
@@ -686,11 +736,13 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             "awareness</div>", unsafe_allow_html=True)
         twin_cols = st.columns([1.5, 1], gap="medium")
         with twin_cols[0]:
-            st.caption("Drag to orbit, scroll to zoom — your view stays put across refreshes. "
-                       "Glowing trails show recent motion; dashed amber rays forecast who is "
-                       "closing in, with the time-to-zone-entry.")
+            st.caption("Drag to orbit, scroll to zoom, hover any model for its data — use the "
+                       "view presets below. Boom barriers and the signal head follow the live "
+                       "risk state; dashed amber rays forecast who is closing in, with the "
+                       "time-to-zone-entry.")
             zone_3d_scene(zone, st.session_state.objects,
-                          bool(st.session_state.get("approach_flag")))
+                          bool(st.session_state.get("approach_flag")),
+                          state=st.session_state.assessment.state)
         with twin_cols[1]:
             st.markdown('<div class="section-label">Session risk trace</div>',
                         unsafe_allow_html=True)
@@ -879,6 +931,8 @@ if page != "Mission monitor":
 
 if mode.startswith("Demo"):
     model_chip = ("simulated feed", "warn")
+elif st.session_state.get("analyzer_kind") == "motion":
+    model_chip = ("motion fallback · OpenCV", "warn")
 else:
     model_chip = (f"YOLO {detector.status}", "ok" if detector.ready else "warn")
 

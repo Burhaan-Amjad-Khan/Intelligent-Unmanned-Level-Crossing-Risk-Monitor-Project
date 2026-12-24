@@ -48,7 +48,7 @@ def test_zone_scene_figure_builds_with_objects():
 def test_zone_scene_figure_marks_train_inbound():
     figure = zone_scene_figure(ZONE, (), approach=True)
     texts = [trace.text for trace in figure.data if getattr(trace, "text", None)]
-    assert any("TRAIN INBOUND" in str(t) for t in texts)
+    assert any("INBOUND TRAIN" in str(t) for t in texts)
 
 
 def test_zone_scene_figure_survives_degenerate_zone_and_objectless_scene():
@@ -74,7 +74,7 @@ def test_pipeline_flow_lists_every_stage():
 
 def test_zone_scene_locks_the_camera_across_refreshes():
     figure = zone_scene_figure(ZONE, (), approach=False)
-    assert figure.layout.uirevision == "zone-twin-lock"
+    assert figure.layout.uirevision == "twin-lock-Orbit"  # default preset
 
 
 def test_zone_scene_draws_trails_forecast_rays_and_zone_walls():
@@ -86,7 +86,7 @@ def test_zone_scene_draws_trails_forecast_rays_and_zone_walls():
     # Trail polyline: one hoverable path trace per tracked object.
     trails = [t for t in figure.data if t.type == "scatter3d"
               and t.hovertemplate and "recent path" in str(t.hovertemplate)]
-    assert len(trails) == 2, "expected one motion trail per road user"
+    assert len(trails) == 1, "trail paths merge into one hoverable trace"
     # Dashed forecast ray with an ETA annotation.
     dashes = [t for t in figure.data if t.type == "scatter3d"
               and t.line is not None and t.line.dash == "dash"]
@@ -96,6 +96,6 @@ def test_zone_scene_draws_trails_forecast_rays_and_zone_walls():
 def test_train_silhouette_is_drawn_when_the_feed_is_active():
     figure = zone_scene_figure(ZONE, (), approach=True)
     meshes = [t for t in figure.data if isinstance(t, go.Mesh3d)]
-    assert any(t.name == "train" for t in meshes)
+    assert any(str(t.name).startswith("train") for t in meshes)
     texts = " ".join(str(t.text) for t in figure.data if getattr(t, "text", None))
     assert "schematic" in texts  # honest labelling: feed carries on/off, not distance

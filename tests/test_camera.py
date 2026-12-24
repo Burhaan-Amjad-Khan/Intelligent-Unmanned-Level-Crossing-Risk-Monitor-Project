@@ -73,3 +73,27 @@ def test_missing_file_and_unsupported_extension(tmp_path):
 
 def test_read_without_a_source():
     assert VideoSource().read() == (False, None)
+
+def test_playback_holds_the_clips_real_frame_rate(clip):
+    """A fast decode must not race ahead: consecutive reads take at least one frame slot."""
+    source = VideoSource()
+    source.open(str(clip))
+    source.read()
+    start = time.monotonic()
+    for _ in range(3):     # three more frames need at least two frame slots (with jitter)
+        source.read()
+    elapsed = time.monotonic() - start
+    assert elapsed >= 1.4 / source.fps
+    source.release()
+
+
+def test_pacing_reanchors_after_a_long_pause(clip):
+    source = VideoSource()
+    source.open(str(clip))
+    source.read()
+    source._due = time.monotonic() - 5.0   # pretend the reader was blocked for seconds
+    start = time.monotonic()
+    ok, _ = source.read()
+    assert ok
+    assert time.monotonic() - start < 0.6  # no burst-sleep to catch up
+    source.release()

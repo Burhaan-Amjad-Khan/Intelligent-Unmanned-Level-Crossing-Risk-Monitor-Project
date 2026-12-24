@@ -82,7 +82,7 @@ class MotionAnalyzer:
             if self._warmup_seen <= 2:
                 return []  # the first frames are the model learning the scene
 
-            # Keep only confident foreground, then clean speckle.
+            # Shadows are grey (127): keep only confident foreground, then clean speckle.
             _, mask = cv2.threshold(mask, 200, 255, cv2.THRESH_BINARY)
             mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))

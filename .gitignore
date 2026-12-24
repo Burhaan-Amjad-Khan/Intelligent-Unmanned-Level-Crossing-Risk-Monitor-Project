@@ -16,3 +16,4 @@ data/.writable
 reports/*.pdf
 demo/demonstration.mp4
 .DS_Store
+assets/sample_crossing.mp4

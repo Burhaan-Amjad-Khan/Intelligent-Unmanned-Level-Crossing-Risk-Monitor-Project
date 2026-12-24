@@ -5,6 +5,20 @@ Everything you need to run the **Intelligent Unmanned Level-Crossing Risk Monito
 
 ---
 
+## Try it in 30 seconds
+
+1. Double-click **`run.bat`** (Windows) or run `./run.sh` (macOS/Linux).
+2. The browser opens at <http://localhost:8501>.
+3. Keep the default **Demo scene** and press **Start** — or pick **Video file → Use built-in
+   sample clip** to analyse the real level-crossing footage bundled with the project.
+
+If YOLO cannot start on your machine (e.g. Windows Smart App Control blocks PyTorch DLLs with
+WinError 4551), the app now **keeps working**: it switches to OpenCV motion-fallback analysis and
+labels it clearly in the provenance panel. To enable full YOLO detection, turn Smart App Control
+off (Windows Security → App & browser control → Smart App Control settings → Off) and restart.
+
+---
+
 ## 1. Prerequisites
 
 | Tool | Version | Check with | Get it from |

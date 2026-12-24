@@ -1,11 +1,11 @@
 # Intelligent Unmanned Level-Crossing Risk Monitor
 
-**Project ID:** ISET_IP - 028 · **v2.1.0** · Camera-based risk awareness prototype for unmanned railway level crossings
+**Project ID:** ISET_IP - 028 · **v2.2.0** · Camera-based risk awareness prototype for unmanned railway level crossings
 
 ![CI](https://github.com/Burhaan-Amjad-Khan/Intelligent-Unmanned-Level-Crossing-Risk-Monitor-Project/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![Lint](https://img.shields.io/badge/lint-ruff-informational)
-![Tests](https://img.shields.io/badge/tests-117%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-142%20passing-brightgreen)
 ![License](https://img.shields.io/badge/use-educational%20only-orange)
 
 > **Safety notice.** This is an educational computer-vision prototype. It is **not** certified railway
@@ -29,11 +29,20 @@
   live IST/UTC instrument clock, HUD overlays on the video stage (LIVE/FPS/confidence/zone stamp),
   gauge risk card with threshold scale, KPI grid, object table with per-object ETA, and annotated-
   frame snapshot download.
-- **Interactive 3D zone digital twin:** an orbitable Plotly 3D scene that projects the danger-zone
-  volume, rails, sleepers and every tracked road user onto a metre-scale plan — occupancy and
-  closing-in behaviour are visible from any angle, live during playback.
+- **Interactive 3D crossing digital twin (v2):** a metre-scale 3D scene with real infrastructure
+  models — ballast, sleepers, rails, crossbuck sign, signal head whose lamps follow the live risk
+  state, camera tower with field-of-view wedge, and **striped boom barriers that lower and raise
+  with the risk state**. A schematic saffron locomotive rolls through whenever the approach feed
+  is active, and every tracked road user is drawn as a class-shaped 3D body with motion trail and
+  ETA ray. Four camera presets (Orbit / Trackside / Top-down / Driver POV); your view stays put
+  across refreshes.
 - **Session risk trace:** a live sparkline of the risk score with the caution (25) and high-risk
   (75) thresholds marked.
+- **Smooth video, even 4K (v2.2):** uploads play at their true frame rate while analysis is
+  capped at 12 fps and downscaled — heavy phone clips stay fluid on a laptop. A **built-in sample
+  crossing clip** (bundled with the project) runs with one click, and if PyTorch is blocked on the
+  machine (e.g. Windows Smart App Control, WinError 4551) the app **switches to OpenCV motion
+  fallback analysis** instead of failing — always honestly labelled in the provenance panel.
 - **Evidence trail:** SQLite events with filters (risk / source / approach input / free text), CSV
   export, a **generated PDF event report**, and analytics including events-by-hour, a dwell-time
   histogram and the with/without-approach split.
