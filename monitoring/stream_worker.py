@@ -170,11 +170,20 @@ class StreamWorker:
                 if not ok:
                     failures += 1
                     is_file = bool(getattr(self.source, "is_file", False))
-                    if is_file or failures >= self.MAX_CONSECUTIVE_READ_FAILURES:
+                    looping = bool(getattr(self.source, "loop", False))
+                    # A looping file must never end on a single failed read: after the
+                    # internal loop-wrap seek (CAP_PROP_POS_FRAMES) some decoders return
+                    # one bad frame before recovering. Ending there froze uploaded
+                    # videos. Only a non-looping file (true EOF) ends immediately.
+                    if is_file and not looping:
                         self._source_error = self.source.description
                         self._signal_end(logger)
                         break
-                    logger.info("transient read failure %d/%d (webcam)",
+                    if failures >= self.MAX_CONSECUTIVE_READ_FAILURES:
+                        self._source_error = self.source.description
+                        self._signal_end(logger)
+                        break
+                    logger.info("transient read failure %d/%d (source keeps retrying)",
                                 failures, self.MAX_CONSECUTIVE_READ_FAILURES)
                     time.sleep(0.05)
                     continue
