@@ -32,42 +32,127 @@
 
 ## Getting Started
 
-### Prerequisites
+This guide takes you from a fresh computer to the app running at **http://localhost:3000**. Follow the steps in order.
 
-- **Node.js ≥ 20** (Node 22 recommended — pinned in `.nvmrc`)
-- npm ≥ 10
+### Step 1 — Check your Node.js and npm versions
+
+The app **requires Node.js ≥ 20 and npm ≥ 10**. Open a terminal and run:
 
 ```bash
-# Pin the correct Node version (optional but recommended)
-nvm install
-nvm use
+node --version
+npm --version
 ```
 
-### Install
+What to look for:
+
+| You see | Meaning | Next step |
+|---|---|---|
+| `v20.x.x`, `v22.x.x` (or newer) and npm `10.x.x`+ | ✅ Good — skip to [Step 4](#step-4--install-the-dependencies) | — |
+| `npm ERR! code EBADENGINE` when running `npm install` | ❌ Node is too old | Go to [Step 2](#step-2--install-or-upgrade-nodejs) |
+| `node: command not found` / `npm: command not found` | ❌ Node is not installed | Go to [Step 2](#step-2--install-or-upgrade-nodejs) |
+| `v18.x.x` or older | ❌ Too old | Go to [Step 2](#step-2--install-or-upgrade-nodejs) |
+
+### Step 2 — Install or upgrade Node.js (Node 22 recommended)
+
+Pick the tab for your operating system.
+
+**Windows**
+1. Download the **Node.js 22 LTS** installer: https://nodejs.org → *Download Node.js 22 LTS* (Windows Installer `.msi`).
+2. Run the installer and keep the default settings.
+3. **Close and reopen** your terminal (so it picks up the new Node).
+
+**macOS**
+- With [Homebrew](https://brew.sh):
+  ```bash
+  brew install node@22
+  brew link --force --overwrite node@22
+  ```
+- Or use the official `.pkg` installer from https://nodejs.org (Node.js 22 LTS).
+
+**Linux (Ubuntu/Debian)**
+- Using [nvm](https://github.com/nvm-sh/nvm) (recommended):
+  ```bash
+  curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+  # reopen your terminal, then:
+  nvm install 22
+  nvm use 22
+  ```
+- Or using NodeSource:
+  ```bash
+  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+  sudo apt-get install -y nodejs
+  ```
+
+### Step 3 — Verify the new version
+
+```bash
+node --version   # should print v22.x.x
+npm --version    # should print 10.x.x or newer
+```
+
+If `node --version` still shows an old version, you are likely running a **stale terminal** — close it, open a new one, and re-run the check.
+
+### Step 4 — Install the dependencies
+
+Run this inside the project folder:
 
 ```bash
 npm install
 ```
 
-### Run the dev server
+> **Using the lockfile (recommended):** this project ships a `package-lock.json`. For a reproducible, identical install you can run `npm ci` instead of `npm install`.
+
+When it finishes you should see `added 270 packages` (or similar) and **no** `npm ERR!` lines.
+
+### Step 5 — Start the development server
 
 ```bash
 npm run dev
 ```
 
-Open **http://localhost:3000**.
+Wait until you see:
 
-> 🎥 **Webcam access requires `localhost` or HTTPS.** Modern browsers only grant camera access on secure contexts (localhost is treated as secure). If you reach the app via a raw IP like `http://192.168.x.x:3000`, the camera will be blocked — use `localhost`.
-
-### Production build & serve
-
-```bash
-npm run build
-npm start        # serves on http://localhost:3000
 ```
+✓ Ready in ...ms
+- Local: http://localhost:3000
+```
+
+### Step 6 — Open the app
+
+Open your browser and go to **http://localhost:3000**.
+
+> 🎥 **Webcam access requires `localhost` or HTTPS.** Modern browsers only grant camera access on secure contexts (localhost is treated as secure). If you reach the app via a raw IP like `http://192.168.x.x:3000`, the camera will be blocked — use `localhost`. If the camera does not start, click the camera/🔒 icon in the address bar and allow permission, then refresh.
 
 ---
 
+### Common install errors (and the exact fix)
+
+| Error you see | Cause | Fix |
+|---|---|---|
+| `npm ERR! code EBADENGINE` / `npm ERR! engine Unsupported engine` | Node is too old (the project requires ≥ 20) | Do [Step 2](#step-2--install-or-upgrade-nodejs) to install Node 22, **reopen the terminal**, then `npm install` again |
+| `sh: next: command not found` | Dependencies are not installed | Run `npm install` (or `npm ci`) first |
+| `sh: next: command not found` even after `npm install` | Still using an old Node/npm | Verify with `node --version` and `npm --version`; install Node 22 and retry |
+| `npm ERR! EACCES: permission denied` (Linux/macOS) | npm tried to write to a system-owned folder | Use nvm node `nvm install 22 && nvm use 22` (installs to your user dir, no `sudo`) |
+| `npm ERR! EEXIST` / `ENOTEMPTY` | A partial/conflicting `node_modules` | Delete `node_modules` and `package-lock.json`, then `npm install` again |
+| `npm ERR! code ENOENT` | You are not in the project folder, or files are missing | `cd` into the folder that contains `package.json` |
+
+### Install commands (quick reference)
+
+```bash
+# 1. Verify
+node --version && npm --version
+
+# 2. (If Node < 20) install Node 22 — see "Step 2" above, then reopen the terminal
+
+# 3. Install dependencies
+npm install
+
+# 4. Run the app
+npm run dev
+# open http://localhost:3000
+```
+
+---
 ## Scripts
 
 | Command | Description |
