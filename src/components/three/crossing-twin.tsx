@@ -1,9 +1,8 @@
 "use client";
 
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Environment, ContactShadows } from "@react-three/drei";
 import { Suspense, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { RiskLevel, TrackedObject } from "../../lib/engine/types";
 
@@ -20,8 +19,9 @@ const levelColor: Record<RiskLevel, string> = {
   critical: "#fb7185",
 };
 
-/** Realistic 3D digital twin of an unmanned level crossing. */
-export function CrossingTwin({ level, score, tracks }: TwinSceneProps) {
+/** Inner scene: R3F hooks (useFrame) are only valid inside <Canvas>, so all
+ *  3D content lives in this component which is rendered within the Canvas. */
+function CrossingScene({ level, score, tracks }: TwinSceneProps) {
   const signalRef = useRef<THREE.Mesh>(null);
   const beamRef = useRef<THREE.Group>(null);
   const lightColor = levelColor[level];
@@ -42,12 +42,7 @@ export function CrossingTwin({ level, score, tracks }: TwinSceneProps) {
   const actors = useMemo(() => tracks.slice(0, 8), [tracks]);
 
   return (
-    <Canvas
-      dpr={[1, 1.75]}
-      camera={{ position: [9, 6.5, 9], fov: 42 }}
-      gl={{ antialias: true, powerPreference: "high-performance" }}
-      className="!absolute inset-0"
-    >
+    <>
       <color attach="background" args={["#060a12"]} />
       <fog attach="fog" args={["#060a12", 22, 55]} />
       <ambientLight intensity={0.35} />
@@ -125,6 +120,20 @@ export function CrossingTwin({ level, score, tracks }: TwinSceneProps) {
 
       <ContactShadows position={[0, 0.001, 0]} opacity={0.6} scale={40} blur={2.5} far={8} />
       <OrbitControls enablePan={false} minDistance={6} maxDistance={26} maxPolarAngle={Math.PI / 2.1} />
+    </>
+  );
+}
+
+/** Realistic 3D digital twin of an unmanned level crossing. */
+export function CrossingTwin(props: TwinSceneProps) {
+  return (
+    <Canvas
+      dpr={[1, 1.75]}
+      camera={{ position: [9, 6.5, 9], fov: 42 }}
+      gl={{ antialias: true, powerPreference: "high-performance" }}
+      className="!absolute inset-0"
+    >
+      <CrossingScene {...props} />
     </Canvas>
   );
 }
