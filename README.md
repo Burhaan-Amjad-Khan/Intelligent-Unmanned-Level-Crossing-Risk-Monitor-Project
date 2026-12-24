@@ -49,7 +49,7 @@
 - **Runs anywhere:** demo scenes generate a complete crossing simulation with no camera, no video
   file and no model download; webcam and uploaded clips run genuine YOLO detection on a background
   thread.
-- **Engineering quality:** 117 pytest cases, Ruff-clean, GitHub Actions CI on Python 3.11 & 3.12,
+- **Engineering quality:** 144 pytest cases, Ruff-clean, GitHub Actions CI on Python 3.11 & 3.12,
   rotating file logs, and honest labels separating simulated from real input.
 
 ## Architecture
@@ -213,11 +213,13 @@ dashboard/components.py    operations-console UI building blocks
 dashboard/styles.py        dark theme CSS
 dashboard/charts.py        dwell histogram, events-by-hour, approach split
 simulation/demo_feed.py    procedural demo scenes (simulated input)
-hardware/serial_link.py    Arduino JSON-line serial bridge (optional sensor node)
-hardware/arduino/…         firmware for the bench sensor node (HC-SR04, buzzer, LED, servo)
+hardware/serial_link.py                 Arduino JSON-line serial bridge (optional sensor node)
+hardware/firmware/level_crossing_nano.ino  node firmware (HC-SR04, 2× IR, buzzer, LEDs, switch)
+hardware/WIRING.md                      wiring guide: resistor values, pin map, bench tests
+hardware/PROTOCOL.md                    serial protocol spec (mirrors serial_link.py)
 tools/event_report.py      filtered-events PDF report (ReportLab)
 tools/generate_report.py   renders PROJECT_REPORT.md to reports/project_report.pdf
-tests/                     117 pytest cases (risk, prediction, zone, tracking, pipeline, demo,
+tests/                     144 pytest cases (risk, prediction, zone, tracking, pipeline, demo,
                            camera, worker, hardware, database, alarm, PDF report, app smoke)
 .github/workflows/ci.yml   Ruff + Pytest on Python 3.11/3.12 for every push and PR
 ```
@@ -225,7 +227,7 @@ tests/                     117 pytest cases (risk, prediction, zone, tracking, p
 ## Tests and quality gates
 
 ```bat
-pytest -q          :: 117 tests
+pytest -q          :: 144 tests
 ruff check .       :: lint clean
 ```
 

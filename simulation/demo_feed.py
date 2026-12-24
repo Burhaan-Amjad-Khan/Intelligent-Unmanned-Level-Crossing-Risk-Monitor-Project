@@ -54,9 +54,9 @@ SCENARIOS: dict[str, Scenario] = {
         brief="Two cars cross quickly and clear the zone; a pedestrian walks along the shoulder.",
         duration=18.0,
         actors=(
-            Actor("car", -0.45, (172, 96, 40), 0.6, ((0, 1.06), (8.0, 0.26))),
-            Actor("car", 0.46, (96, 100, 108), 4.8, ((0, 1.06), (8.5, 0.24))),
-            Actor("person", -1.05, (150, 122, 96), 2.0, ((0, 1.02), (14.0, 0.52))),
+            Actor("car", -0.45, (138, 102, 62), 0.6, ((0, 1.06), (8.0, 0.26))),
+            Actor("car", 0.46, (88, 94, 104), 4.8, ((0, 1.06), (8.5, 0.24))),
+            Actor("person", -1.05, (128, 108, 84), 2.0, ((0, 1.02), (14.0, 0.52))),
         ),
     ),
     "Vehicle stalls on the crossing": Scenario(
@@ -64,8 +64,8 @@ SCENARIOS: dict[str, Scenario] = {
         brief="A car stops between the rails; dwell time escalates the risk level.",
         duration=30.0,
         actors=(
-            Actor("car", 0.22, (46, 52, 186), 0.8, ((0, 1.06), (4.0, 0.70), (21.0, 0.70), (25.0, 0.28))),
-            Actor("person", 1.06, (140, 118, 92), 6.0, ((0, 1.02), (18.0, 0.55))),
+            Actor("car", 0.22, (58, 62, 122), 0.8, ((0, 1.06), (4.0, 0.70), (21.0, 0.70), (25.0, 0.28))),
+            Actor("person", 1.06, (128, 106, 82), 6.0, ((0, 1.02), (18.0, 0.55))),
         ),
     ),
     "Pedestrian on the crossing": Scenario(
@@ -73,8 +73,8 @@ SCENARIOS: dict[str, Scenario] = {
         brief="A pedestrian walks onto the crossing and lingers — a vulnerable road user in the zone.",
         duration=24.0,
         actors=(
-            Actor("person", 0.04, (156, 128, 104), 1.0, ((0, 1.05), (9.0, 0.66), (17.0, 0.66), (21.5, 0.34))),
-            Actor("car", -0.52, (172, 96, 40), 13.0, ((0, 1.06), (7.0, 0.24))),
+            Actor("person", 0.04, (138, 114, 90), 1.0, ((0, 1.05), (9.0, 0.66), (17.0, 0.66), (21.5, 0.34))),
+            Actor("car", -0.52, (138, 102, 62), 13.0, ((0, 1.06), (7.0, 0.24))),
         ),
     ),
     "Simulated train approach": Scenario(
@@ -82,8 +82,8 @@ SCENARIOS: dict[str, Scenario] = {
         brief="SIMULATED train approach with an empty crossing: the approach alone raises CAUTION.",
         duration=20.0,
         actors=(
-            Actor("car", -0.5, (96, 100, 108), 0.2, ((0, 1.06), (4.2, 0.24))),
-            Actor("person", 1.04, (146, 120, 96), 1.0, ((0, 1.02), (16.0, 0.50))),
+            Actor("car", -0.5, (88, 94, 104), 0.2, ((0, 1.06), (4.2, 0.24))),
+            Actor("person", 1.04, (132, 108, 84), 1.0, ((0, 1.02), (16.0, 0.50))),
         ),
         train=((0.0, 0.0), (4.0, 0.0), (9.0, 1.0), (14.0, 1.0), (18.0, 0.0)),
     ),
@@ -92,8 +92,8 @@ SCENARIOS: dict[str, Scenario] = {
         brief="SIMULATED train approach while vehicles are stalled inside the danger zone — HIGH RISK.",
         duration=26.0,
         actors=(
-            Actor("car", 0.16, (46, 52, 186), 0.6, ((0, 1.06), (4.0, 0.68), (26.0, 0.68))),
-            Actor("truck", -0.34, (118, 120, 124), 3.0, ((0, 1.06), (6.5, 0.84), (26.0, 0.84))),
+            Actor("car", 0.16, (58, 62, 122), 0.6, ((0, 1.06), (4.0, 0.68), (26.0, 0.68))),
+            Actor("truck", -0.34, (108, 112, 118), 3.0, ((0, 1.06), (6.5, 0.84), (26.0, 0.84))),
         ),
         train=((0.0, 0.0), (6.0, 0.0), (11.0, 1.0), (19.0, 1.0), (24.0, 0.0)),
     ),
@@ -102,8 +102,8 @@ SCENARIOS: dict[str, Scenario] = {
         brief="A blocked crossing with a SIMULATED approach recovers to CAUTION and then SAFE.",
         duration=26.0,
         actors=(
-            Actor("car", 0.20, (172, 96, 40), 0.6, ((0, 1.06), (3.0, 0.68), (9.0, 0.68), (13.0, 0.24))),
-            Actor("person", -1.02, (150, 124, 100), 2.0, ((0, 1.02), (14.0, 0.50))),
+            Actor("car", 0.20, (138, 102, 62), 0.6, ((0, 1.06), (3.0, 0.68), (9.0, 0.68), (13.0, 0.24))),
+            Actor("person", -1.02, (136, 112, 88), 2.0, ((0, 1.02), (14.0, 0.50))),
         ),
         train=((0.0, 0.0), (1.0, 0.0), (5.0, 1.0), (10.0, 1.0), (14.0, 0.0)),
     ),
@@ -231,6 +231,14 @@ def _car(image, cx, feet, scale, colour):
     body_top = y1 + int(height * 0.40)
     cv2.rectangle(image, (x1, body_top), (x1 + width, feet - int(height * 0.12)),
                   colour, -1, cv2.LINE_AA)
+    # Pseudo-3D shading: lit roof edge above, darker rocker panel below, so the body
+    # reads as a volume rather than a flat sticker.
+    highlight = tuple(min(255, int(value * 1.45 + 14)) for value in colour)
+    shade = tuple(int(value * 0.62) for value in colour)
+    band_h = max(1, int(height * 0.06))
+    cv2.rectangle(image, (x1, body_top), (x1 + width, body_top + band_h), highlight, -1, cv2.LINE_AA)
+    cv2.rectangle(image, (x1, feet - int(height * 0.12) - band_h),
+                  (x1 + width, feet - int(height * 0.12)), shade, -1, cv2.LINE_AA)
     cabin = np.array([(x1 + int(width * 0.20), body_top + 2),
                       (x1 + int(width * 0.31), y1),
                       (x1 + int(width * 0.69), y1),
@@ -315,19 +323,30 @@ def _draw_train(image, level: float, size) -> None:
     bottom = int(RAIL_BOTTOM * height) + 2 + int(8 * level)
     top = bottom - body_height
     x1, x2 = front - coach, front
-    cv2.rectangle(image, (x1, top), (x2, bottom), (96, 58, 34), -1, cv2.LINE_AA)
-    cv2.rectangle(image, (x1, top), (x2, top + max(4, int(body_height * 0.14))), (140, 92, 58), -1)
+    cv2.rectangle(image, (x1, top), (x2, bottom), (92, 56, 36), -1, cv2.LINE_AA)
+    # Metallic body: bright roof band, warm mid band, dark skirt — reads as a volume.
+    cv2.rectangle(image, (x1, top), (x2, top + max(4, int(body_height * 0.14))), (146, 102, 66), -1)
+    cv2.rectangle(image, (x1, top + int(body_height * 0.42)),
+                  (x2, top + int(body_height * 0.48)), (128, 122, 108), -1)
     cv2.rectangle(image, (x1, bottom - max(4, int(body_height * 0.10))), (x2, bottom),
-                  (34, 34, 36), -1)
+                  (30, 30, 32), -1)
     for window_x in range(max(x1, 0), x2, 40):
         cv2.rectangle(image, (window_x + 6, top + int(body_height * 0.22)),
-                      (window_x + 32, top + int(body_height * 0.60)), (64, 52, 42), -1)
+                      (window_x + 32, top + int(body_height * 0.60)), (58, 50, 42), -1)
     cv2.rectangle(image, (x2 - int(body_height * 0.50), top + int(body_height * 0.16)),
-                  (x2 - 6, top + int(body_height * 0.62)), (30, 34, 40), -1)
+                  (x2 - 6, top + int(body_height * 0.62)), (28, 32, 40), -1)
     headlight = (x2 - 5, bottom - int(body_height * 0.30))
     cv2.circle(image, headlight, 5, (240, 246, 255), -1, cv2.LINE_AA)
     cv2.circle(image, headlight, int(12 + 18 * level), (120, 200, 255), 2, cv2.LINE_AA)
-    cv2.line(image, (x1, top), (x2, top), (150, 100, 62), 2, cv2.LINE_AA)
+    cv2.line(image, (x1, top), (x2, top), (158, 112, 72), 2, cv2.LINE_AA)
+    # Motion streaks while the train is sweeping through the frame.
+    moving = 0.04 < level < 0.96
+    if moving:
+        streak_y = top + int(body_height * 0.5)
+        for offset in (18, 34, 52):
+            x_s = max(0, x1 - offset)
+            cv2.line(image, (x_s, streak_y - offset // 2), (x1, streak_y - offset // 2),
+                     (110, 96, 80), max(1, int(2 * level + 1)), cv2.LINE_AA)
 
 
 def _draw_signal(image, level: float, size, moment: float) -> None:
@@ -385,4 +404,13 @@ class DemoFeed:
             detections.append(Detection(actor.label, confidence, bbox, "SIMULATED"))
 
         _draw_signal(image, level, self.size, moment)
+
+        # Photographic depth of field: the far band (horizon to mid-frame) is softly
+        # blurred, so distant actors read as distant instead of cardboard cut-outs.
+        width, height = self.size
+        blur_top, blur_bottom = int(HORIZON * height) + 8, int(0.48 * height)
+        if blur_bottom > blur_top + 8:
+            band = image[blur_top:blur_bottom]
+            image[blur_top:blur_bottom] = cv2.addWeighted(
+                cv2.GaussianBlur(band, (0, 0), 2.2), 0.62, band, 0.38, 0)
         return DemoFrame(image, tuple(detections), level > 0.05, level, moment, self.name)

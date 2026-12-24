@@ -439,7 +439,7 @@ def render_monitor(*, zone, zone_error, confidence, sound_on, mode, scenario_nam
             st.session_state.notice = (
                 "YOLO could not start on this machine, so the app switched to motion-based "
                 "fallback analysis: moving road users are boxed and tracked with OpenCV, "
-                "classes are size-based estimates and parked objects are not seen."
+                "classes are size-based estimates and parked objects are not seen. "
                 f"{detector.error or ''}"
             )
         else:
