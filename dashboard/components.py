@@ -15,7 +15,7 @@ import streamlit as st
 
 from config.settings import PROJECT_ID
 
-STATE_COLOURS = {"SAFE": "#3fdba0", "CAUTION": "#ffb64d", "HIGH RISK": "#ff5470"}
+STATE_COLOURS = {"SAFE": "#34e0a1", "CAUTION": "#ffb64d", "HIGH RISK": "#ff4d6f"}
 TONES = {"SAFE": "safe", "CAUTION": "caution", "HIGH RISK": "high"}
 
 IST_TZ = "Asia/Kolkata"
@@ -39,11 +39,11 @@ OBJECT_SYMBOL = {
     "person": "circle", "bicycle": "diamond", "motorcycle": "diamond",
     "car": "square", "bus": "square", "truck": "square", "train": "cross",
 }
-C_IN_ZONE = "#ff5470"
+C_IN_ZONE = "#ff4d6f"
 C_APPROACHING = "#ffb64d"
-C_CLEAR = "#43d7ee"
-C_RAIL = "#93a7bd"
-C_SLEEPER = "#5a4a3d"
+C_CLEAR = "#3fd6ff"
+C_RAIL = "#b7c6da"
+C_SLEEPER = "#4a3d33"
 
 # Twin v2 extras: per-class vehicle footprints (length, width, height in metres).
 VEHICLE_DIMS = {
@@ -59,9 +59,9 @@ TRAIN_LOOP_SECONDS = 9.0           # schematic pass-through duration per approac
 VIEW_PRESETS = ("Orbit", "Trackside", "Top-down", "Driver POV")
 # Plotly scene-camera presets (normalized box units, y-up).
 _VIEW_CAMERA = {
-    "Orbit": dict(eye=dict(x=0.95, y=1.05, z=-1.35), center=dict(x=0, y=-0.3, z=0.42),
+    "Orbit": dict(eye=dict(x=1.05, y=1.10, z=-1.42), center=dict(x=0, y=-0.28, z=0.40),
                   up=dict(x=0, y=1, z=0)),
-    "Trackside": dict(eye=dict(x=1.18, y=0.24, z=0.6), center=dict(x=0, y=-0.12, z=0.38),
+    "Trackside": dict(eye=dict(x=1.22, y=0.26, z=0.62), center=dict(x=0, y=-0.10, z=0.36),
                       up=dict(x=0, y=1, z=0)),
     "Top-down": dict(eye=dict(x=0.001, y=1.55, z=0.35), center=dict(x=0, y=0.0, z=0.35),
                      up=dict(x=0, y=0.001, z=1)),
@@ -393,16 +393,31 @@ def _static_environment(zone) -> list:
                                                    0.34, 0.5, 0.22, y0=1.0))
 
     traces = []
-    palette = {"terrain": "#0b1424", "asphalt": "#25334a", "deck": "#31425c",
-               "metal": "#a7b8cf", "wood": "#6b5442", "white": "#e6eef7"}
+    palette = {"terrain": "#060b14", "asphalt": "#1b2536", "deck": "#2a3a52",
+               "metal": "#c3d2e4", "wood": "#54432f", "white": "#f2f7fd"}
     for name, (x, y, z, i, j, k) in groups.items():
         if not i:
             continue
         traces.append(go.Mesh3d(
             x=x, y=y, z=z, i=i, j=j, k=k, color=palette[name], flatshading=True,
             hoverinfo="skip", showlegend=False, name=name,
-            lighting=dict(ambient=0.55, diffuse=0.8, roughness=0.85),
+            lighting=dict(ambient=0.42, diffuse=0.95, specular=0.28, fresnel=0.12,
+                          roughness=0.72),
         ))
+
+    # Runway-style edge lights marking the monitored corridor.
+    edge_x, edge_y, edge_z, edge_c = [], [], [], []
+    for z_mark in [rail - 1.6, rail + 1.6, rail + 3.4, rail + 5.0]:
+        for side in (-1, 1):
+            edge_x.append(side * (hw - 0.15))
+            edge_y.append(0.09)
+            edge_z.append(z_mark)
+            edge_c.append("#3fd6ff")
+    traces.append(go.Scatter3d(
+        x=edge_x, y=edge_y, z=edge_z, mode="markers",
+        marker=dict(size=3.5, color=edge_c, symbol="circle", line=dict(width=0)),
+        hoverinfo="skip", showlegend=False, name="corridor lights",
+    ))
 
     # Camera field-of-view wedge over the monitored road area.
     apex = (hw + 1.0, 3.1, 0.55)
@@ -412,7 +427,7 @@ def _static_environment(zone) -> list:
         x=[apex[0]] + [p[0] for p in base], y=[apex[1]] + [p[1] for p in base],
         z=[apex[2]] + [p[2] for p in base],
         i=[0, 0, 0, 0], j=[1, 2, 3, 4], k=[2, 3, 4, 1],
-        color=C_CLEAR, opacity=0.07, hoverinfo="skip", showlegend=False, name="camera fov",
+        color=C_CLEAR, opacity=0.06, hoverinfo="skip", showlegend=False, name="camera fov",
     ))
     traces.append(go.Scatter3d(
         x=[hw + 1.0], y=[3.75], z=[0.55], mode="markers+text",
@@ -435,7 +450,7 @@ def _zone_traces(zone, objects):
     n = len(pts)
     traces.append(go.Mesh3d(
         x=xs, y=ys, z=zs, i=[0] * (n - 2), j=list(range(1, n - 1)),
-        k=list(range(2, n)), color=colour, opacity=0.30, hoverinfo="skip",
+        k=list(range(2, n)), color=colour, opacity=0.26, hoverinfo="skip",
         showlegend=False, name="danger zone",
     ))
     closed = list(pts) + [pts[0]]
@@ -513,9 +528,10 @@ def _barrier_traces(angle_deg: float) -> list:
             continue
         traces.append(go.Mesh3d(
             x=x, y=y, z=z, i=i, j=j, k=k,
-            color="#e05252" if colour == "red" else "#eef2f8",
+            color="#ff4d5f" if colour == "red" else "#f2f7fd",
             flatshading=True, hoverinfo="skip", showlegend=False, name=f"boom {colour}",
-            lighting=dict(ambient=0.6, diffuse=0.85, roughness=0.7),
+            lighting=dict(ambient=0.45, diffuse=0.9, specular=0.3, fresnel=0.12,
+                          roughness=0.55),
         ))
     return traces
 
@@ -536,9 +552,9 @@ def _signal_traces(state: str) -> list:
         zs.append(lamp_z)
         if state == name:
             colours.append(colour)
-            sizes.append(11)
+            sizes.append(12)
         else:
-            colours.append("#3a465c")
+            colours.append("#2e3a4d")
             sizes.append(6)
     traces = [go.Scatter3d(
         x=xs, y=ys, z=zs, mode="markers",
@@ -550,7 +566,7 @@ def _signal_traces(state: str) -> list:
 
 
 def _train_traces(progress: float) -> list:
-    """Schematic inbound train: a saffron locomotive hauling three wagons along the track.
+    """Schematic inbound train: a steel EMU with a saffron stripe hauling three wagons.
 
     The feed carries on/off only, so the motion is a timed loop — never a measured
     train distance. It exists to make the approach input impossible to miss in 3D.
@@ -559,30 +575,33 @@ def _train_traces(progress: float) -> list:
     rail = _depth(RAIL_IMAGE_Y)
     span = 2 * hw + 22
     head_x = -hw - 11 + max(0.0, min(1.0, progress)) * span
+    steel = ([], [], [], [], [], [])
     saffron = ([], [], [], [], [], [])
-    maroon = ([], [], [], [], [], [])
     dark = ([], [], [], [], [], [])
-    _append_box(*saffron, _box_vertices(head_x, rail, 3.4, 2.4, 2.2, y0=0.5))
+    _append_box(*steel, _box_vertices(head_x, rail, 3.4, 2.4, 2.2, y0=0.5))
+    _append_box(*saffron, _box_vertices(head_x, rail, 3.42, 2.42, 0.5, y0=1.35))
     _append_box(*dark, _box_vertices(head_x + 1.9, rail, 0.7, 2.2, 1.3, y0=0.4))
     _append_box(*dark, _box_vertices(head_x - 1.0, rail, 1.1, 2.3, 0.8, y0=2.7))
     for index in range(3):
         wagon_x = head_x - 3.7 - index * 3.5
-        _append_box(*maroon, _box_vertices(wagon_x, rail, 3.1, 2.3, 1.9, y0=0.55))
+        _append_box(*steel, _box_vertices(wagon_x, rail, 3.1, 2.3, 1.9, y0=0.55))
+        _append_box(*saffron, _box_vertices(wagon_x, rail, 3.12, 2.32, 0.4, y0=1.42))
         _append_box(*dark, _box_vertices(wagon_x, rail, 2.6, 2.1, 0.5, y0=2.45))
     for unit_x in (head_x, head_x - 3.7, head_x - 7.2, head_x - 10.7):
         for wheel_x in (unit_x - 1.0, unit_x + 1.0):
             _append_box(*dark, _box_vertices(wheel_x, rail, 0.6, 2.1, 0.35, y0=0.12))
     traces = []
-    for name, arrays, colour in (("loco", saffron, "#ff9e4a"),
-                                 ("wagons", maroon, "#8a4453"),
-                                 ("gear", dark, "#1a2230")):
+    for name, arrays, colour in (("body", steel, "#aebfce"),
+                                 ("stripe", saffron, "#ff9e3d"),
+                                 ("gear", dark, "#141c29")):
         x, y, z, i, j, k = arrays
         if not i:
             continue
         traces.append(go.Mesh3d(
             x=x, y=y, z=z, i=i, j=j, k=k, color=colour,
             flatshading=True, hoverinfo="skip", showlegend=False, name=f"train {name}",
-            lighting=dict(ambient=0.5, diffuse=0.85, roughness=0.6),
+            lighting=dict(ambient=0.38, diffuse=0.95, specular=0.35, fresnel=0.15,
+                          roughness=0.45),
         ))
     traces.append(go.Scatter3d(
         x=[head_x], y=[3.4], z=[rail], mode="text",
@@ -677,7 +696,8 @@ def _vehicle_traces(objects):
         traces.append(go.Mesh3d(
             x=x, y=y, z=z, i=i, j=j, k=k, color=colour, flatshading=True,
             hoverinfo="skip", showlegend=False, name=f"users {colour}",
-            lighting=dict(ambient=0.55, diffuse=0.8, roughness=0.55),
+            lighting=dict(ambient=0.45, diffuse=0.9, specular=0.3, fresnel=0.12,
+                          roughness=0.5),
         ))
     gx, gy, gz, gi, gj, gk = glass
     if gi:
@@ -717,7 +737,7 @@ def _vehicle_traces(objects):
 def zone_scene_figure(zone, objects=(), approach: bool = False, state: str = "SAFE",
                       view: str = "Orbit", barrier_angle: float | None = None,
                       train_progress: float | None = None) -> go.Figure:
-    """Interactive 3D digital twin of the crossing, v2.
+    """Interactive 3D digital twin of the crossing, v3.
 
     Infrastructure models (track, crossbuck, signal mast, camera tower, boom barriers),
     a schematic inbound train when the approach feed is active, and every tracked road
@@ -815,12 +835,12 @@ def zone_3d_scene(zone, objects, approach: bool, state: str = "SAFE") -> None:
     )
     st.markdown(
         '<div class="twin-legend">'
-        '<span class="tl-item"><i style="background:#ff5470"></i>inside zone</span>'
+        '<span class="tl-item"><i style="background:#ff4d6f"></i>inside zone</span>'
         '<span class="tl-item"><i style="background:#ffb64d"></i>closing in</span>'
-        '<span class="tl-item"><i style="background:#43d7ee"></i>clear</span>'
+        '<span class="tl-item"><i style="background:#3fd6ff"></i>clear</span>'
         '<span class="tl-item"><i style="background:#a7b8cf"></i>barriers &amp; signal '
         'follow the live risk state</span>'
-        '<span class="tl-item"><i style="background:#ff9e4a"></i>schematic train = '
+        '<span class="tl-item"><i style="background:#ff9e3d"></i>schematic train = '
         'approach feed active</span>'
         '</div>',
         unsafe_allow_html=True,
@@ -838,16 +858,16 @@ def session_trend(history) -> None:
     figure = go.Figure()
     figure.add_trace(go.Scatter(
         x=list(range(len(scores))), y=scores, mode="lines", fill="tozeroy",
-        line=dict(color="#43d7ee", width=2), fillcolor="rgba(67,215,238,0.08)",
+        line=dict(color="#3fd6ff", width=2), fillcolor="rgba(63,214,255,0.08)",
         text=times, hovertemplate="%{text}<br>score %{y}<extra></extra>",
         showlegend=False,
     ))
     figure.add_hline(y=25, line_color="#ffb64d", line_width=1, line_dash="dot",
                      annotation_text="CAUTION 25", annotation_font_size=9,
                      annotation_font_color="#ffb64d")
-    figure.add_hline(y=75, line_color="#ff5470", line_width=1, line_dash="dot",
+    figure.add_hline(y=75, line_color="#ff4d6f", line_width=1, line_dash="dot",
                      annotation_text="HIGH 75", annotation_font_size=9,
-                     annotation_font_color="#ff5470")
+                     annotation_font_color="#ff4d6f")
     figure.update_layout(
         height=240, margin=dict(l=8, r=8, t=8, b=22),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(12,19,31,0.6)",
@@ -925,5 +945,5 @@ def analytics(rows) -> None:
     if not classes.empty:
         figure = px.bar(classes, x="Events", y="Object", orientation="h",
                         title="Object classes in recorded events",
-                        color_discrete_sequence=["#ff9e4a"])
+                        color_discrete_sequence=["#ffb35c"])
         st.plotly_chart(_style(figure, height=260), width="stretch")
