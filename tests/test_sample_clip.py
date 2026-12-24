@@ -32,8 +32,9 @@ def test_bundled_sample_parts_decode_to_the_fingerprinted_clip(tmp_path, monkeyp
     assert resolved.read_bytes() == raw
 
 
-def test_missing_parts_return_none(monkeypatch):
+def test_missing_clip_returns_none(tmp_path, monkeypatch):
     import monitoring.sample_clip as module
+    monkeypatch.setattr(module, "ASSETS_DIR", tmp_path / "empty", raising=False)
     monkeypatch.setattr(module, "SAMPLE_CLIP_PARTS", (), raising=False)
     monkeypatch.setattr(module, "_MEMO", None, raising=False)
     assert module.sample_clip_path() is None
