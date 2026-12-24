@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import html
+import math
+import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -42,6 +44,30 @@ C_APPROACHING = "#ffb64d"
 C_CLEAR = "#43d7ee"
 C_RAIL = "#93a7bd"
 C_SLEEPER = "#5a4a3d"
+
+# Twin v2 extras: per-class vehicle footprints (length, width, height in metres).
+VEHICLE_DIMS = {
+    "car": (4.4, 1.8, 1.45), "bus": (9.0, 2.5, 2.9), "truck": (8.2, 2.5, 2.9),
+    "train": (12.0, 2.6, 3.2),
+}
+PERSON_BODY = (0.46, 0.44, 1.05)   # torso box for pedestrians
+RIDER_BODY = (1.9, 0.6, 1.0)       # bicycle / motorcycle body box
+ARM_RAISED_DEG = 60.0              # boom arm angle when traffic may pass
+ARM_CLOSED_DEG = 6.0               # boom arm angle while the crossing is protected
+BARRIER_Z_OFFSET = 1.75            # boom line distance (m) from the rail centre
+TRAIN_LOOP_SECONDS = 9.0           # schematic pass-through duration per approach
+VIEW_PRESETS = ("Orbit", "Trackside", "Top-down", "Driver POV")
+# Plotly scene-camera presets (normalized box units, y-up).
+_VIEW_CAMERA = {
+    "Orbit": dict(eye=dict(x=0.95, y=1.05, z=-1.35), center=dict(x=0, y=-0.3, z=0.42),
+                  up=dict(x=0, y=1, z=0)),
+    "Trackside": dict(eye=dict(x=1.18, y=0.24, z=0.6), center=dict(x=0, y=-0.12, z=0.38),
+                      up=dict(x=0, y=1, z=0)),
+    "Top-down": dict(eye=dict(x=0.001, y=1.55, z=0.35), center=dict(x=0, y=0.0, z=0.35),
+                     up=dict(x=0, y=0.001, z=1)),
+    "Driver POV": dict(eye=dict(x=0.0, y=0.17, z=-0.3), center=dict(x=0, y=0.0, z=0.85),
+                       up=dict(x=0, y=1, z=0)),
+}
 
 
 def _chip(label: str, tone: str = "") -> str:
@@ -248,20 +274,55 @@ def _depth(y_norm: float) -> float:
     return (1.0 - float(y_norm)) * ROAD_DEPTH_M
 
 
-# Two triangles per face, twelve faces per box; vertices ordered bottom ring 0-3, top ring 4-7.
+# Two triangles per face; vertices ordered ring A 0-3, ring B 4-7 (matching order).
 _BOX_FACES = ((0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 4, 1), (1, 4, 5),
               (1, 5, 2), (2, 5, 6), (2, 6, 3), (3, 6, 7), (3, 7, 0), (0, 7, 4))
 
 
-def _box_vertices(cx: float, cz: float, length: float, width: float, height: float):
-    """8 vertices of an axis-aligned box (base at y=0) centred at (cx, cz)."""
+def _box_vertices(cx: float, cz: float, length: float, width: float, height: float,
+                  y0: float = 0.0):
+    """8 vertices of an axis-aligned box centred at (cx, cz); rings at y0 and y0+height."""
     a, b = length / 2, width / 2
     return [
-        (cx - a, 0.0, cz - b), (cx + a, 0.0, cz - b),
-        (cx + a, 0.0, cz + b), (cx - a, 0.0, cz + b),
-        (cx - a, height, cz - b), (cx + a, height, cz - b),
-        (cx + a, height, cz + b), (cx - a, height, cz + b),
+        (cx - a, y0, cz - b), (cx + a, y0, cz - b),
+        (cx + a, y0, cz + b), (cx - a, y0, cz + b),
+        (cx - a, y0 + height, cz - b), (cx + a, y0 + height, cz - b),
+        (cx + a, y0 + height, cz + b), (cx - a, y0 + height, cz + b),
     ]
+
+
+def _yawed_box_vertices(cx: float, cz: float, length: float, width: float, height: float,
+                        gamma: float = 0.0, y0: float = 0.0):
+    """Box whose footprint is rotated by ``gamma`` (radians) in the x-z plane.
+
+    Used to align vehicle bodies with their measured direction of travel.
+    """
+    a, b = length / 2, width / 2
+    cos_g, sin_g = math.cos(gamma), math.sin(gamma)
+    verts = []
+    for y in (y0, y0 + height):
+        for dx, dz in ((-a, -b), (a, -b), (a, b), (-a, b)):
+            verts.append((cx + dx * cos_g - dz * sin_g, y,
+                          cz + dx * sin_g + dz * cos_g))
+    return verts
+
+
+def _arm_vertices(x0: float, y0: float, z0: float, seg_len: float, phi: float,
+                  thickness: float = 0.17, depth: float = 0.24):
+    """One boom-barrier segment: a box rotated by ``phi`` (radians) in the x-y plane.
+
+    ``phi = 0`` lies along +x (road-across), larger angles lift the free end upwards,
+    which is how a level-crossing boom retracts when traffic may pass.
+    """
+    cos_p, sin_p = math.cos(phi), math.sin(phi)
+    hx, hy = seg_len / 2, thickness / 2
+    corners = ((-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy))
+    verts = []
+    for dz in (-depth / 2, depth / 2):
+        for dx, dy in corners:
+            verts.append((x0 + dx * cos_p - dy * sin_p,
+                          y0 + dx * sin_p + dy * cos_p, z0 + dz))
+    return verts
 
 
 def _append_box(x, y, z, i, j, k, verts) -> None:
@@ -275,387 +336,3 @@ def _append_box(x, y, z, i, j, k, verts) -> None:
         i.append(offset + a)
         j.append(offset + b)
         k.append(offset + c)
-
-
-def zone_scene_figure(zone, objects=(), approach: bool = False) -> go.Figure:
-    """Interactive 3D schematic of the crossing: rails, danger-zone volume, road users.
-
-    A lightweight digital twin — the zone polygon and every tracked road user's
-    normalized ground point are projected onto a metre-scale plan so operators can
-    orbit the scene and see occupancy and closing-in behaviour from any angle.
-    """
-    fig = go.Figure()
-
-    # Ground plane (asphalt) -----------------------------------------------------
-    hw, d = ROAD_WIDTH_M / 2, ROAD_DEPTH_M
-    fig.add_trace(go.Mesh3d(
-        x=[-hw, hw, hw, -hw], y=[0, 0, 0, 0], z=[0, 0, d, d],
-        i=[0, 0], j=[1, 2], k=[2, 3], color="#14243a", opacity=0.95,
-        hoverinfo="skip", showlegend=False, name="road",
-    ))
-    fig.add_trace(go.Mesh3d(
-        x=[-hw - 0.8, hw + 0.8, hw + 0.8, -hw - 0.8],
-        y=[-0.03, -0.03, -0.03, -0.03], z=[0, 0, d + 1.2, d + 1.2],
-        i=[0, 0], j=[1, 2], k=[2, 3], color="#0c1524", opacity=0.95,
-        hoverinfo="skip", showlegend=False, name="terrain",
-    ))
-
-    # Reference grid --------------------------------------------------------------
-    grid_x, grid_z = [], []
-    for step in range(1, 5):        # longitudinal lines across the road (varying x)
-        x = -hw + step * (ROAD_WIDTH_M / 5)
-        grid_x += [x, x, None]
-        grid_z += [0, d, None]
-    for step in range(1, 4):        # lateral lines across the road (varying z)
-        z = step * (d / 4)
-        grid_x += [-hw, hw, None]
-        grid_z += [z, z, None]
-    fig.add_trace(go.Scatter3d(
-        x=grid_x, y=[0.005] * len(grid_x), z=grid_z, mode="lines",
-        line=dict(color="#2b3f5e", width=1), hoverinfo="skip", showlegend=False,
-    ))
-
-    # Camera field-of-view wedge over the road ---------------------------------------
-    fig.add_trace(go.Mesh3d(
-        x=[0, -hw * 0.9, hw * 0.9], y=[0.04, 0.04, 0.04], z=[-0.7, d * 0.92, d * 0.92],
-        i=[0], j=[1], k=[2], color="#43d7ee", opacity=0.07,
-        hoverinfo="skip", showlegend=False, name="camera fov",
-    ))
-
-    # Track: two rails on sleepers, crossing the road ------------------------------
-    rail_depth = _depth(RAIL_IMAGE_Y)
-    rail_a, rail_b = rail_depth + GAUGE_M / 2, rail_depth - GAUGE_M / 2
-    line_x, line_y, line_z = [], [], []
-    for rail in (rail_a, rail_b):
-        line_x += [-hw - 0.8, hw + 0.8, None]
-        line_y += [0.14, 0.14, None]
-        line_z += [rail, rail, None]
-    fig.add_trace(go.Scatter3d(
-        x=line_x, y=line_y, z=line_z, mode="lines",
-        line=dict(color=C_RAIL, width=3), hoverinfo="skip", showlegend=False,
-    ))
-    sleeper_x, sleeper_y, sleeper_z = [], [], []
-    for x in [i * 0.65 for i in range(-9, 10)]:
-        sleeper_x += [x, x, None]
-        sleeper_y += [0.03, 0.03, None]
-        sleeper_z += [rail_b - 0.45, rail_a + 0.45, None]
-    fig.add_trace(go.Scatter3d(
-        x=sleeper_x, y=sleeper_y, z=sleeper_z, mode="lines",
-        line=dict(color=C_SLEEPER, width=4), hoverinfo="skip", showlegend=False,
-    ))
-
-    # Train approach: ground beam + schematic silhouette ------------------------------
-    if approach:
-        fig.add_trace(go.Scatter3d(
-            x=[-hw - 0.8, hw + 0.8], y=[0.5, 0.5], z=[rail_depth, rail_depth],
-            mode="lines+markers+text", line=dict(color=C_IN_ZONE, width=6),
-            marker=dict(size=5, color=C_IN_ZONE, symbol="diamond"),
-            text=["", "TRAIN INBOUND"], textposition="top center",
-            textfont=dict(color=C_IN_ZONE, size=10, family="JetBrains Mono"),
-            hoverinfo="skip", showlegend=False,
-        ))
-        # Boxcar silhouette spanning the road. The feed carries on/off only, so the
-        # position is schematic by design — never a measured train distance.
-        bx, by, bz, bi, bj, bk = [], [], [], [], [], []
-        nose = -hw - 0.9
-        for index in range(3):
-            _append_box(bx, by, bz, bi, bj, bk,
-                        _box_vertices(nose + index * 3.0, rail_depth, 2.7, 2.3, 2.8))
-        _append_box(bx, by, bz, bi, bj, bk,
-                    _box_vertices(nose + 9.0, rail_depth, 2.2, 2.3, 3.2))
-        fig.add_trace(go.Mesh3d(
-            x=bx, y=by, z=bz, i=bi, j=bj, k=bk, color="#ff8a5b", opacity=0.82,
-            flatshading=True, hoverinfo="skip", showlegend=False, name="train",
-        ))
-        fig.add_trace(go.Scatter3d(
-            x=[nose + 3.5], y=[4.1], z=[rail_depth], mode="text",
-            text=["APPROACH FEED ACTIVE · schematic, not a measured distance"],
-            textfont=dict(color=C_IN_ZONE, size=9, family="JetBrains Mono"),
-            hoverinfo="skip", showlegend=False,
-        ))
-
-    # Danger-zone volume ------------------------------------------------------------
-    if len(zone) >= 3:
-        pts = [(_lat(x), WALL_HEIGHT_M * 0.012, _depth(y)) for x, y in zone]
-        colour = C_IN_ZONE if any(bool(o.get("in_zone")) for o in objects) else C_CLEAR
-        xs, ys, zs = zip(*pts, strict=True)
-        n = len(pts)
-        fig.add_trace(go.Mesh3d(
-            x=xs, y=ys, z=zs, i=[0] * (n - 2), j=list(range(1, n - 1)),
-            k=list(range(2, n)), color=colour, opacity=0.30, hoverinfo="skip",
-            showlegend=False, name="danger zone",
-        ))
-        closed = list(pts) + [pts[0]]
-        bx, by, bz = zip(*closed, strict=True)
-        fig.add_trace(go.Scatter3d(
-            x=bx, y=[WALL_HEIGHT_M] * len(bx), z=bz, mode="lines",
-            line=dict(color=colour, width=4), hoverinfo="skip", showlegend=False,
-            name="zone wall top",
-        ))
-        fig.add_trace(go.Scatter3d(
-            x=bx, y=[0.012] * len(bx), z=bz, mode="lines",
-            line=dict(color=colour, width=4), hoverinfo="skip", showlegend=False,
-            name="zone edge",
-        ))
-        vx, vy, vz = [], [], []
-        for px, _, pz in pts:
-            vx += [px, px, None]
-            vy += [0.012, WALL_HEIGHT_M, None]
-            vz += [pz, pz, None]
-        fig.add_trace(go.Scatter3d(
-            x=vx, y=vy, z=vz, mode="lines", line=dict(color=colour, width=2),
-            hoverinfo="skip", showlegend=False,
-        ))
-        # Translucent wall panels along every zone edge.
-        wx, wy, wz, wi, wj, wk = [], [], [], [], [], []
-        for index in range(n):
-            ax, _, az = pts[index]
-            bxp, _, bzp = pts[(index + 1) % n]
-            offset = len(wx)
-            for corner in ((ax, 0.012, az), (bxp, 0.012, bzp),
-                           (bxp, WALL_HEIGHT_M, bzp), (ax, WALL_HEIGHT_M, az)):
-                wx.append(corner[0])
-                wy.append(corner[1])
-                wz.append(corner[2])
-            for a, b, c in ((0, 1, 2), (0, 2, 3)):
-                wi.append(offset + a)
-                wj.append(offset + b)
-                wk.append(offset + c)
-        fig.add_trace(go.Mesh3d(
-            x=wx, y=wy, z=wz, i=wi, j=wj, k=wk, color=colour, opacity=0.10,
-            hoverinfo="skip", showlegend=False, name="zone walls",
-        ))
-
-    # Road users: stems, glowing heads, motion trails and forecast rays ---------------
-    stems, heads = [], []
-    trail_traces, ray_traces = [], []
-    for obj in objects:
-        ground = obj.get("ground")
-        if not ground:
-            continue
-        gx, gy = float(ground[0]), float(ground[1])
-        x, z = _lat(gx), _depth(gy)
-        label = str(obj.get("label", "object"))
-        height = OBJECT_HEIGHT_M.get(label, 1.5)
-        colour = (C_IN_ZONE if obj.get("in_zone")
-                  else C_APPROACHING if obj.get("approaching") else C_CLEAR)
-        eta = obj.get("eta")
-        dwell = float(obj.get("dwell") or 0.0)
-        text = f"#{obj.get('track_id', '?')} {label}"
-        if obj.get("in_zone") and dwell:
-            text += f" · {dwell:.1f}s in zone"
-        if obj.get("approaching") and not obj.get("in_zone") and eta is not None:
-            text += f" · ETA {eta:.1f}s"
-        stems.append((x, z, height, colour))
-        # Long dwell widens the glow — an operator sees "has been sitting there" at a glance.
-        heads.append({
-            "x": x, "y": height, "z": z, "text": text,
-            "size": max(7, min(16, 5 + 8 * float(obj.get("confidence", 0.5))
-                               + min(4.0, dwell))),
-            "symbol": OBJECT_SYMBOL.get(label, "circle"), "colour": colour,
-        })
-        trail = obj.get("trail") or []
-        if len(trail) >= 2:
-            tx, ty, tz = [], [], []
-            for px, py in trail:
-                tx.append(_lat(px))
-                ty.append(0.03)
-                tz.append(_depth(py))
-            trail_traces.append(go.Scatter3d(
-                x=tx, y=ty, z=tz, mode="lines", line=dict(color=colour, width=2),
-                customdata=[f"#{obj.get('track_id', '?')} {label}"] * len(tx),
-                hovertemplate="%{customdata} recent path<extra></extra>",
-                showlegend=False,
-            ))
-        entry = obj.get("entry_norm")
-        if obj.get("approaching") and entry and not obj.get("in_zone"):
-            ex, ez = _lat(float(entry[0])), _depth(float(entry[1]))
-            eta_text = f"ETA {eta:.1f}s" if eta is not None else "closing in"
-            ray_traces.append(go.Scatter3d(
-                x=[x, ex], y=[0.06, 0.06], z=[z, ez], mode="lines+text",
-                line=dict(color=C_APPROACHING, width=3, dash="dash"),
-                text=["", eta_text], textposition="middle center",
-                textfont=dict(color=C_APPROACHING, size=10, family="JetBrains Mono"),
-                hoverinfo="skip", showlegend=False,
-            ))
-    for trace in trail_traces:
-        fig.add_trace(trace)
-    for trace in ray_traces:
-        fig.add_trace(trace)
-    if heads:
-        stem_x, stem_y, stem_z, stem_c = [], [], [], []
-        for x, z, height, colour in stems:
-            stem_x += [x, x, None]
-            stem_y += [0.0, height, None]
-            stem_z += [z, z, None]
-            stem_c += [colour, colour, colour]
-        fig.add_trace(go.Scatter3d(
-            x=stem_x, y=stem_y, z=stem_z, mode="lines",
-            line=dict(color=stem_c, width=3),
-            hoverinfo="skip", showlegend=False,
-        ))
-        fig.add_trace(go.Scatter3d(
-            x=[h["x"] for h in heads],
-            y=[h["y"] for h in heads], z=[h["z"] for h in heads],
-            mode="markers+text",
-            marker=dict(size=[h["size"] for h in heads],
-                        color=[h["colour"] for h in heads],
-                        symbol=[h["symbol"] for h in heads],
-                        line=dict(width=1, color="rgba(255,255,255,0.5)")),
-            text=[h["text"] for h in heads], textposition="top center",
-            textfont=dict(size=10, color="#d7e5f4", family="JetBrains Mono"),
-            showlegend=False,
-        ))
-
-    # Camera position ------------------------------------------------------------------
-    fig.add_trace(go.Scatter3d(
-        x=[0], y=[2.3], z=[-0.7], mode="markers+text",
-        marker=dict(size=7, color=C_CLEAR, symbol="square"),
-        text=["CAM 01"], textposition="bottom center",
-        textfont=dict(size=9, color=C_CLEAR, family="JetBrains Mono"),
-        hoverinfo="skip", showlegend=False,
-    ))
-
-    fig.update_layout(
-        height=460, margin=dict(l=0, r=0, t=8, b=0),
-        paper_bgcolor="rgba(0,0,0,0)",
-        # uirevision keeps the operator's orbit/zoom across data refreshes — without it
-        # every update reset the camera, which read as the scene "blinking".
-        uirevision="zone-twin-lock",
-        font=dict(color="#93a5bc", size=10, family="Inter, sans-serif"),
-        scene=dict(
-            bgcolor="rgba(0,0,0,0)",
-            xaxis=dict(visible=False, range=[-hw - 1, hw + 1]),
-            yaxis=dict(visible=False, range=[0, 4.6]),
-            zaxis=dict(visible=False, range=[-1.4, d + 1.4]),
-            aspectmode="data",
-            camera=dict(eye=dict(x=0.55, y=1.02, z=-1.05),
-                        center=dict(x=0, y=-0.3, z=0.45),
-                        up=dict(x=0, y=1, z=0)),
-        ),
-    )
-    return fig
-
-
-def zone_3d_scene(zone, objects, approach: bool) -> None:
-    """Render the 3D twin, rebuilding the figure only when the scene actually changes."""
-    sig = (
-        tuple((round(float(x), 3), round(float(y), 3)) for x, y in zone),
-        bool(approach),
-        tuple(
-            (obj.get("track_id"), obj.get("label"), bool(obj.get("in_zone")),
-             bool(obj.get("approaching")),
-             round(float(obj["ground"][0]), 3), round(float(obj["ground"][1]), 3))
-            for obj in objects if obj.get("ground")
-        ),
-    )
-    stored_sig = st.session_state.get("scene_sig")
-    if sig != stored_sig or "scene_fig" not in st.session_state:
-        st.session_state["scene_sig"] = sig
-        st.session_state["scene_fig"] = zone_scene_figure(zone, objects, approach)
-    st.plotly_chart(
-        st.session_state["scene_fig"], config={"displayModeBar": False},
-        key="zone_scene_chart",
-    )
-
-
-def session_trend(history) -> None:
-    """Session risk-score sparkline with the caution and high-risk thresholds."""
-    if not history:
-        st.markdown('<div class="empty-note">The risk trace starts when a source runs.</div>',
-                    unsafe_allow_html=True)
-        return
-    times = [t.strftime("%H:%M:%S") for t, _, _ in history]
-    scores = [score for _, score, _ in history]
-    figure = go.Figure()
-    figure.add_trace(go.Scatter(
-        x=list(range(len(scores))), y=scores, mode="lines", fill="tozeroy",
-        line=dict(color="#43d7ee", width=2), fillcolor="rgba(67,215,238,0.08)",
-        text=times, hovertemplate="%{text}<br>score %{y}<extra></extra>",
-        showlegend=False,
-    ))
-    figure.add_hline(y=25, line_color="#ffb64d", line_width=1, line_dash="dot",
-                     annotation_text="CAUTION 25", annotation_font_size=9,
-                     annotation_font_color="#ffb64d")
-    figure.add_hline(y=75, line_color="#ff5470", line_width=1, line_dash="dot",
-                     annotation_text="HIGH 75", annotation_font_size=9,
-                     annotation_font_color="#ff5470")
-    figure.update_layout(
-        height=240, margin=dict(l=8, r=8, t=8, b=22),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(12,19,31,0.6)",
-        font=dict(color="#93a5bc", size=10, family="Inter, sans-serif"),
-        xaxis=dict(visible=False), yaxis=dict(range=[0, 105], gridcolor="#1d2a3c"),
-    )
-    st.plotly_chart(figure, config={"displayModeBar": False}, key="session_trend_chart")
-
-
-def pipeline_flow() -> str:
-    """HTML for the processing-pipeline diagram on the dossier page."""
-    nodes = [
-        ("Frame in", "webcam · upload · demo scene"),
-        ("YOLO11n detect", "person · bike · car · bus · truck"),
-        ("IoU tracker", "stable IDs, ground-point paths"),
-        ("Zone test", "polygon hit + dwell timing"),
-        ("Trajectory ETA", "5 s forecast of zone entry"),
-        ("Risk engine", "explained SAFE / CAUTION / HIGH"),
-        ("Outputs", "HUD · alerts · SQLite · reports"),
-    ]
-    inner = "".join(f'<div class="node"><b>{html.escape(title)}</b>'
-                    f"<i>{html.escape(sub)}</i></div>" for title, sub in nodes)
-    return f'<div class="pipe">{inner}</div>'
-
-
-def safety_strip(message: str) -> None:
-    st.markdown(f'<div class="safety-strip">{html.escape(message)}</div>',
-                unsafe_allow_html=True)
-
-
-def _style(figure, height: int = 280):
-    figure.update_layout(
-        height=height,
-        margin=dict(l=14, r=10, t=42, b=14),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(12,19,31,0.6)",
-        font=dict(color="#e9f1fa", size=11, family="Inter, sans-serif"),
-        legend=dict(bgcolor="rgba(0,0,0,0)"),
-        title_font=dict(size=12),
-    )
-    figure.update_xaxes(gridcolor="rgba(29,42,60,0.9)", zeroline=False,
-                        title_font=dict(size=10))
-    figure.update_yaxes(gridcolor="rgba(29,42,60,0.9)", zeroline=False,
-                        title_font=dict(size=10))
-    return figure
-
-
-def analytics(rows) -> None:
-    if not rows:
-        st.info("Charts appear once events have been recorded.")
-        return
-    frame = pd.DataFrame(rows)
-    frame["timestamp"] = pd.to_datetime(frame["timestamp"])
-
-    left, right = st.columns(2, gap="medium")
-    with left:
-        counts = (frame["risk_level"].value_counts()
-                  .reindex(["SAFE", "CAUTION", "HIGH RISK"]).fillna(0).astype(int)
-                  .reset_index())
-        counts.columns = ["Risk", "Events"]
-        figure = px.bar(counts, x="Risk", y="Events", color="Risk", text="Events",
-                        color_discrete_map=STATE_COLOURS, title="Events by risk level")
-        st.plotly_chart(_style(figure), width="stretch")
-    with right:
-        figure = px.area(frame.sort_values("timestamp"), x="timestamp", y="risk_score",
-                         color="risk_level", color_discrete_map=STATE_COLOURS,
-                         title="Risk score timeline",
-                         labels={"risk_score": "Score", "timestamp": ""})
-        st.plotly_chart(_style(figure), width="stretch")
-
-    classes = (frame["objects"].str.replace(r"#\d+", "", regex=True)
-               .str.split(", ").explode().str.strip().str.title())
-    classes = classes[classes != "None"].value_counts().head(8).reset_index()
-    classes.columns = ["Object", "Events"]
-    if not classes.empty:
-        figure = px.bar(classes, x="Events", y="Object", orientation="h",
-                        title="Object classes in recorded events",
-                        color_discrete_sequence=["#ff9e4a"])
-        st.plotly_chart(_style(figure, height=260), width="stretch")
