@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 APP_TITLE = "Intelligent Unmanned Level-Crossing Risk Monitor"
 APP_TAGLINE = "Camera-based risk awareness for unmanned railway level crossings"
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.0"
 PROJECT_ID = "ISET_IP - 028"
 SAFETY_NOTICE = (
     "Educational computer-vision prototype. Not certified railway safety equipment and not "
@@ -41,6 +41,10 @@ PREDICTION_HORIZON_SECONDS = 5.0   # look-ahead window for time-to-zone estimate
 MIN_APPROACH_SPEED_RATIO = 0.015  # of frame height per second; slower drift is ignored
 
 # --- Runtime -------------------------------------------------------------------
+# Maximum frames per second the analysis pipeline scores. A 4K 30 fps clip does not
+# need 30 inferences per second: capping the scored rate keeps laptops cool and the
+# video smooth while the reader still plays the clip at its real speed.
+ANALYSIS_TARGET_FPS = 12.0
 ALERT_COOLDOWN_SECONDS = 8
 EVENT_REPEAT_SECONDS = 20
 HISTORY_LIMIT = 400
@@ -48,6 +52,10 @@ HISTORY_LIMIT = 400
 FRAME_INTERVAL_SECONDS = 0.2
 FRAME_DISPLAY_WIDTH = 720
 FRAME_JPEG_QUALITY = 72
+
+
+ASSETS_DIR = ROOT / "assets"
+SAMPLE_CLIP_PARTS = tuple(sorted(ASSETS_DIR.glob("sample_crossing.mp4.b64.*")))
 
 
 def is_cloud() -> bool:

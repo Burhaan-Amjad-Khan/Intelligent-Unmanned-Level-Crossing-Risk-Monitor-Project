@@ -23,6 +23,7 @@ class VideoSource:
         self.loop = True
         self.fps = 0.0
         self._last_read: float | None = None
+        self._due: float | None = None
 
     @property
     def active(self) -> bool:
@@ -68,6 +69,7 @@ class VideoSource:
             self.frames = 0
             self.loops = 0
             self._last_read = None
+            self._due = None
             self.description = f"Playing {label}" if self.is_file else f"Webcam {source} open"
             return True
         except Exception as exc:
@@ -79,6 +81,7 @@ class VideoSource:
         if not self.active:
             return False, None
         if self.is_file:
+            self._hold_frame_rate()
             self._skip_to_wall_clock()
         ok, frame = self.capture.read()
         if ok:
@@ -97,6 +100,26 @@ class VideoSource:
             "End of video reached." if self.is_file else "The webcam stopped returning frames."
         )
         return False, None
+
+    def _hold_frame_rate(self) -> None:
+        """Hold a recorded clip to its real frame rate while the reader is ahead of schedule.
+
+        Without this the reader thread decodes as fast as the CPU allows and floods the
+        pipeline with frames the analyser then has to drop, which reads as a video that
+        races and stutters. Sleeping until the next frame slot keeps playback at 1x and
+        cuts wasted decode work — decisive for heavy 4K uploads.
+        """
+        if self.fps <= 0:
+            return
+        now = time.monotonic()
+        if self._due is None:
+            self._due = now + 1.0 / self.fps  # the following frame is due one slot later
+            return
+        if now < self._due:
+            time.sleep(min(self._due - now, 0.5))
+            now = time.monotonic()
+        # Re-anchor when far behind (UI pauses, debugger, …) instead of bursting to catch up.
+        self._due = max(self._due + 1.0 / self.fps, now - 0.5)
 
     def _skip_to_wall_clock(self) -> None:
         """Drop frames so a recorded clip plays at its real speed, not one frame per tick."""
@@ -120,4 +143,5 @@ class VideoSource:
         self.loops = 0
         self.fps = 0.0
         self._last_read = None
+        self._due = None
         self.description = "No video source open."

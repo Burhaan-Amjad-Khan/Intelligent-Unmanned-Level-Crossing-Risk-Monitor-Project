@@ -20,7 +20,7 @@ import time
 import cv2
 
 from config.logging_setup import get_logger
-from config.settings import FRAME_DISPLAY_WIDTH, FRAME_JPEG_QUALITY
+from config.settings import ANALYSIS_TARGET_FPS, FRAME_DISPLAY_WIDTH, FRAME_JPEG_QUALITY
 
 
 def encode_frame(frame, width: int = FRAME_DISPLAY_WIDTH,
@@ -85,13 +85,17 @@ class StreamWorker:
     MAX_CONSECUTIVE_READ_FAILURES = 25  # webcams hiccup; tolerate short gaps before giving up
 
     def __init__(self, source, processor, zone, *, confidence: float = 0.35,
-                 source_label: str = "LIVE YOLO (REAL CAMERA)", approach_provider=None):
+                 source_label: str = "LIVE YOLO (REAL CAMERA)", approach_provider=None,
+                 analysis_fps: float | None = ANALYSIS_TARGET_FPS):
         self.source = source
         self.processor = processor
         self.zone = [tuple(point) for point in zone]
         self.confidence = float(confidence)
         self.source_label = source_label
         self.approach_provider = approach_provider
+        # Cap the scored frame rate. Watching a clip does not need 30 inferences a second;
+        # on a laptop CPU this is the difference between a smooth video and a stuttering one.
+        self.analysis_fps = analysis_fps
         self.error: str | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -105,6 +109,7 @@ class StreamWorker:
         self._fps = 0.0
         self._frames_seen = 0
         self._loops = 0
+        self._last_process = 0.0
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -222,6 +227,9 @@ class StreamWorker:
                     self.error = self._source_error or self.source.description
                     logger.warning("worker stopping: %s", self.error)
                     break
+                if self._stop.is_set():
+                    break
+                self._hold_analysis_rate()
                 self._reset_on_loop()
                 approach, approach_source, sensor = self._approach()
                 result = self.processor.process(
@@ -240,6 +248,20 @@ class StreamWorker:
             with self._lock:
                 self._running = False
             self._release_source()
+
+    def _hold_analysis_rate(self) -> None:
+        """Pause between inferences so analysis never runs flat out for nothing.
+
+        The reader keeps playing the clip at real speed; this only slows the scoring
+        thread to ``analysis_fps``. Waiting on the stop event keeps Stop responsive.
+        """
+        if not self.analysis_fps or self.analysis_fps <= 0:
+            return
+        interval = 1.0 / float(self.analysis_fps)
+        wait = self._last_process + interval - time.monotonic()
+        if wait > 0:
+            self._stop.wait(min(wait, 0.5))
+        self._last_process = time.monotonic()
 
     def _reset_on_loop(self) -> None:
         """A looping clip restarts, so old track IDs and dwell times must not carry over."""
