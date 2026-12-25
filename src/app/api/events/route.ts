@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { CrossingEvent } from "../../../../lib/engine/types";
+import type { CrossingEvent, RiskLevel } from "../../../lib/engine/types";
 
 /**
  * In-memory event store for the current dev session.
@@ -13,17 +13,25 @@ export async function GET() {
   return NextResponse.json({ events: STORE });
 }
 
+const VALID_LEVELS = new Set<RiskLevel>(["safe", "caution", "danger", "critical"]);
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as Partial<CrossingEvent>;
     if (!body || typeof body !== "object") {
       return NextResponse.json({ error: "invalid body" }, { status: 400 });
     }
+    if (typeof body.level !== "string" || !VALID_LEVELS.has(body.level as RiskLevel)) {
+      return NextResponse.json({ error: "invalid risk level" }, { status: 422 });
+    }
+    if (typeof body.score !== "number" || !Number.isFinite(body.score) || body.score < 0 || body.score > 100) {
+      return NextResponse.json({ error: "invalid score (expected 0..100)" }, { status: 422 });
+    }
     const event: CrossingEvent = {
       id: body.id ?? `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       timestamp: typeof body.timestamp === "number" ? body.timestamp : Date.now(),
-      level: (body.level ?? "danger") as CrossingEvent["level"],
-      score: typeof body.score === "number" ? Math.round(body.score) : 0,
+      level: body.level as CrossingEvent["level"],
+      score: Math.round(body.score),
       label: body.label ?? "unknown",
       detail: body.detail ?? "",
     };

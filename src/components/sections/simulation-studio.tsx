@@ -8,8 +8,8 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RiskLevel } from "../../lib/engine/types";
-import { CrossingSimulator, DEFAULT_SCENARIO, SCENARIO_PRESETS, type ScenarioConfig } from "../../lib/engine/simulator";
+import type { RiskLevel, TrackedObject } from "../../lib/engine/types";
+import { CrossingSimulator, DEFAULT_SCENARIO, SCENARIO_PRESETS, type ScenarioConfig, type SimEvent } from "../../lib/engine/simulator";
 import { LineAreaChart, DonutChart, Sparkline } from "../monitor/charts";
 import { RiskBadge } from "../ui/risk-badge";
 
@@ -31,7 +31,12 @@ export function SimulationStudio() {
   const [fps, setFps] = useState(60);
 
   const simRef = useRef<CrossingSimulator | null>(null);
-  const [snap, setSnap] = useState(() => ({ tracks: [], level: "safe" as RiskLevel, score: 0, events: [] }));
+  const [snap, setSnap] = useState<{
+    tracks: TrackedObject[];
+    level: RiskLevel;
+    score: number;
+    events: SimEvent[];
+  }>({ tracks: [], level: "safe", score: 0, events: [] });
 
   // Rebuild simulator whenever the scenario changes.
   useEffect(() => {

@@ -30,81 +30,52 @@
 
 ---
 
-## Getting Started
+## Getting Started (Step-by-Step Local Setup)
 
-This guide takes you from a fresh computer to the app running at **http://localhost:3000**. Follow the steps in order.
+Follow these exact steps to run the app on your own machine at **http://localhost:3000**.
 
-### Step 1 — Check your Node.js and npm versions
+### 1. Prerequisites
 
-The app **requires Node.js ≥ 20 and npm ≥ 10**. Open a terminal and run:
+- **Node.js ≥ 20** (Node 22 LTS recommended) and **npm ≥ 10**
+- **Git** (to clone the repository)
+
+Check your installed versions in a terminal:
 
 ```bash
 node --version
 npm --version
 ```
 
-What to look for:
+If `node` or `npm` is missing, or Node is below `v20`:
+- **Windows:** Download **Node.js 22 LTS** from https://nodejs.org, run the installer with default options, then **close and reopen** your terminal.
+- **macOS:** `brew install node@22` (or use the `.pkg` installer from https://nodejs.org).
+- **Linux (Ubuntu/Debian):** Install via `nvm install 22 && nvm use 22` or NodeSource.
 
-| You see | Meaning | Next step |
-|---|---|---|
-| `v20.x.x`, `v22.x.x` (or newer) and npm `10.x.x`+ | ✅ Good — skip to [Step 4](#step-4--install-the-dependencies) | — |
-| `npm ERR! code EBADENGINE` when running `npm install` | ❌ Node is too old | Go to [Step 2](#step-2--install-or-upgrade-nodejs) |
-| `node: command not found` / `npm: command not found` | ❌ Node is not installed | Go to [Step 2](#step-2--install-or-upgrade-nodejs) |
-| `v18.x.x` or older | ❌ Too old | Go to [Step 2](#step-2--install-or-upgrade-nodejs) |
+> **Windows PowerShell note:** If PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled`, either use **`npm.cmd`** instead of `npm` (e.g. `npm.cmd install`, `npm.cmd run dev`), or run in **Command Prompt (cmd)**, or allow local scripts once with:
+> ```powershell
+> Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+> ```
 
-### Step 2 — Install or upgrade Node.js (Node 22 recommended)
-
-Pick the tab for your operating system.
-
-**Windows**
-1. Download the **Node.js 22 LTS** installer: https://nodejs.org → *Download Node.js 22 LTS* (Windows Installer `.msi`).
-2. Run the installer and keep the default settings.
-3. **Close and reopen** your terminal (so it picks up the new Node).
-
-**macOS**
-- With [Homebrew](https://brew.sh):
-  ```bash
-  brew install node@22
-  brew link --force --overwrite node@22
-  ```
-- Or use the official `.pkg` installer from https://nodejs.org (Node.js 22 LTS).
-
-**Linux (Ubuntu/Debian)**
-- Using [nvm](https://github.com/nvm-sh/nvm) (recommended):
-  ```bash
-  curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-  # reopen your terminal, then:
-  nvm install 22
-  nvm use 22
-  ```
-- Or using NodeSource:
-  ```bash
-  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-  sudo apt-get install -y nodejs
-  ```
-
-### Step 3 — Verify the new version
+### 2. Clone the Repository
 
 ```bash
-node --version   # should print v22.x.x
-npm --version    # should print 10.x.x or newer
+git clone https://github.com/Burhaan-Amjad-Khan/Intelligent-Unmanned-Level-Crossing-Risk-Monitor-Project.git
+cd Intelligent-Unmanned-Level-Crossing-Risk-Monitor-Project
 ```
 
-If `node --version` still shows an old version, you are likely running a **stale terminal** — close it, open a new one, and re-run the check.
+### 3. Install Dependencies
 
-### Step 4 — Install the dependencies
-
-Run this inside the project folder:
+Inside the project folder (the folder containing `package.json`), run:
 
 ```bash
 npm install
 ```
 
-> **Using the lockfile (recommended):** this project ships a `package-lock.json`. For a reproducible, identical install you can run `npm ci` instead of `npm install`.
+*(Or `npm ci` for an exact lockfile install. On Windows PowerShell with restricted scripts, use `npm.cmd install`.)*
 
-When it finishes you should see `added 270 packages` (or similar) and **no** `npm ERR!` lines.
+### 4. Start the Local Server
 
-### Step 5 — Start the development server
+**Development mode (hot reload):**
 
 ```bash
 npm run dev
@@ -112,16 +83,36 @@ npm run dev
 
 Wait until you see:
 
-```
+```text
 ✓ Ready in ...ms
-- Local: http://localhost:3000
+- Local:        http://localhost:3000
 ```
 
-### Step 6 — Open the app
+**Production mode (optional, fastest performance):**
 
-Open your browser and go to **http://localhost:3000**.
+```bash
+npm run build
+npm start
+```
 
-> 🎥 **Webcam access requires `localhost` or HTTPS.** Modern browsers only grant camera access on secure contexts (localhost is treated as secure). If you reach the app via a raw IP like `http://192.168.x.x:3000`, the camera will be blocked — use `localhost`. If the camera does not start, click the camera/🔒 icon in the address bar and allow permission, then refresh.
+### 5. Open in Your Browser
+
+Visit **http://localhost:3000**
+
+Available pages:
+- **Overview:** `http://localhost:3000/`
+- **Command Center:** `http://localhost:3000/command`
+- **Live Monitor (Webcam / Video + 3D Twin):** `http://localhost:3000/live`
+- **Simulation Studio:** `http://localhost:3000/simulation`
+- **Analytics:** `http://localhost:3000/analytics`
+- **Alert Log:** `http://localhost:3000/alerts`
+- **About:** `http://localhost:3000/about`
+
+> 🎥 **Webcam access requires `http://localhost:3000` (or HTTPS).** Do not use a raw LAN IP like `http://192.168.x.x:3000`, because browsers block camera permissions on non-localhost HTTP origins. If the camera doesn't start, click the lock/camera icon in the address bar, allow camera access, and refresh.
+
+### 6. Stop the Server
+
+Press **Ctrl + C** in the terminal where the server is running.
 
 ---
 
@@ -172,14 +163,17 @@ npm run dev
 src/
 ├── app/                    # Next.js App Router
 │   ├── page.tsx            # Overview
+│   ├── command/page.tsx    # Command Center
 │   ├── live/page.tsx       # Live Monitor (detection + 3D twin)
+│   ├── simulation/page.tsx # Simulation Studio
 │   ├── analytics/page.tsx  # Analytics
 │   ├── alerts/page.tsx     # Alert Log
 │   ├── about/page.tsx      # About
 │   └── api/
 │       ├── events/route.ts # POST/GET/DELETE crossing events
-│       ├── alerts/route.ts # Filter alerts by risk level
-│       └── stats/route.ts  # Aggregated statistics
+│       ├── alerts/route.ts # Filter alerts to danger + critical
+│       ├── stats/route.ts  # Aggregated statistics
+│       └── health/route.ts # Health check
 ├── components/
 │   ├── monitor/            # live-monitor, analytics-view, alert-log
 │   ├── sections/           # overview-hero, feature-grid, twin-showcase

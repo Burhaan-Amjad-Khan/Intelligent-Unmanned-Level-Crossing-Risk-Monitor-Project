@@ -138,10 +138,27 @@ export function CommandCenter() {
 
     (async () => {
       try {
-        const mod = await import("../../lib/detection/index");
-        if (typeof (mod as { createDetector?: unknown }).createDetector === "function") {
-          detector = await (mod as unknown as { createDetector: () => Promise<{ detectVideo: (v: HTMLVideoElement) => Promise<TrackedObject[]> }> }).createDetector();
-        }
+        const [{ loadDetector }, { ObjectTracker }] = await Promise.all([
+          import("../../lib/detection/detector"),
+          import("../../lib/engine/tracker"),
+        ]);
+        const model = await loadDetector();
+        const tracker = new ObjectTracker();
+        detector = {
+          detectVideo: async (v: HTMLVideoElement) => {
+            const w = v.videoWidth || 640;
+            const h = v.videoHeight || 480;
+            const preds = await model.detect(v);
+            const raw = preds
+              .filter((p) => p.score >= 0.4)
+              .map((p) => ({
+                label: p.class,
+                score: p.score,
+                bbox: [p.bbox[0] / w, p.bbox[1] / h, p.bbox[2] / w, p.bbox[3] / h] as [number, number, number, number],
+              }));
+            return tracker.update(raw, performance.now());
+          },
+        };
       } catch {
         // Detector optional — bbox-less mode still derives risk from motion/zone presence.
       }

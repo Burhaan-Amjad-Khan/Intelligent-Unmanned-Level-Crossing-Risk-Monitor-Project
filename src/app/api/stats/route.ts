@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { RiskLevel } from "../../../../lib/engine/types";
+import type { RiskLevel } from "../../../lib/engine/types";
 
 const g = globalThis as unknown as { __crossingEvents?: Array<{ level: RiskLevel; score: number; timestamp: number }> };
 if (!g.__crossingEvents) g.__crossingEvents = [];
